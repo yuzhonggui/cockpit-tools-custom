@@ -1,0 +1,116 @@
+name: Windows Custom Release Build
+
+on:
+  workflow_call:
+    inputs:
+      upstream_tag:
+        type: string
+        required: false
+      build_sha:
+        type: string
+        required: false
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 发布到 GitHub Releases
+        type: boolean
+        default: true
+        required: false
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-custom-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.build_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: npm ci --no-audit --no-fund
+      - run: npm run sync-version
+      - run: npm run typecheck
+      - run: npm test
+      - name: Rust unit tests
+        # The Windows lib-test executable needs Common Controls v6 before startup.
+        env:
+          _LINK_: >-
+            /MANIFEST:EMBED /MANIFESTDEPENDENCY:"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+          COCKPIT_TOOLS_TEST_DATA_DIR: ${{ runner.temp }}/cockpit-tests
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib credential_vault
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib relogin_queue
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib relogin_driver_codex
+      - run: npm run tauri -- build --bundles nsis --config .github/tauri-windows-custom.conf.json
+      - name: Collect installer and portable files
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $release = 'target/release'
+          $portable = Join-Path $env:RUNNER_TEMP 'portable'
+          New-Item -ItemType Directory -Path release-dist,$portable | Out-Null
+          $setup = "Cockpit Tools_${version}_x64-setup.exe"
+          Copy-Item -LiteralPath "$release/bundle/nsis/$setup" -Destination release-dist
+          Copy-Item "$release/cockpit-tools.exe" $portable
+          foreach ($cli in 'cockpit-cli-bundled.exe','cockpit-cli.exe') {
+            if (Test-Path "$release/$cli") {
+              Copy-Item "$release/$cli" "$portable/cockpit-cli-bundled.exe"
+              break
+            }
+          }
+          Get-ChildItem $release -File -Filter '*.dll' | Copy-Item -Destination $portable
+          if (Test-Path "$release/resources") { Copy-Item "$release/resources" $portable -Recurse }
+          $resources = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).bundle.resources
+          foreach ($entry in $resources.PSObject.Properties) {
+            $dest = Join-Path $portable $entry.Value
+            New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+            Copy-Item -LiteralPath "src-tauri/$($entry.Name)" -Destination $dest -Recurse
+          }
+          Compress-Archive -Path "$portable/*" -DestinationPath "release-dist/Cockpit-Tools-$version-custom-windows-x64-portable.zip"
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cockpit-tools-windows-x64
+          path: release-dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: 发布 Windows 自定义版
+        if: inputs.build_sha != '' || github.event_name != 'workflow_dispatch' || inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: ${{ inputs.upstream_tag }}
+        run: |
+          $upstream = $env:UPSTREAM
+          if (!$upstream) { $upstream = (Get-Content -Raw .github/custom-upstream-version.txt).Trim() }
+          $sha = git rev-parse HEAD
+          $tag = "v$env:VERSION-custom.$env:GITHUB_RUN_NUMBER"
+          # Reusable and standalone runs have independent run counters.
+          if ($env:UPSTREAM) { $tag += ".$env:GITHUB_RUN_ID" }
+          if ([int]$env:GITHUB_RUN_ATTEMPT -gt 1) { $tag += ".$env:GITHUB_RUN_ATTEMPT" }
+          $notes = @"
+          同步官方 jlcodes99/cockpit-tools $upstream，构建提交 $sha。
+
+          内置凭据库、掉线队列、重登悬浮助手和注销后重新授权功能。登录需要手动确认。
+          Windows x64 用户可运行 NSIS 安装包，或解压便携包后启动 cockpit-tools.exe。
+          便携包不含个人账号数据。本版本未签名，未生成自动更新签名文件。
+          "@
+          $files = (Get-ChildItem release-dist -File).FullName
+          gh release create $tag @files --target $sha --title "Cockpit Tools $tag · Windows x64" --notes $notes

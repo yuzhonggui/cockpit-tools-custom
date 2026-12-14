@@ -1,0 +1,129 @@
+name: Sync Upstream Release
+
+on:
+  schedule:
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 官方标签或 main，留空使用最新正式版
+        type: string
+        required: false
+        default: ''
+      force_build:
+        description: 无版本变化时也构建
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync-upstream-release
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      updated: ${{ steps.merge.outputs.updated }}
+      synced_tag: ${{ steps.merge.outputs.synced_tag }}
+      sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: merge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target_ref }}
+          FORCE: ${{ inputs.force_build }}
+        run: |
+          set -euo pipefail
+          repo=jlcodes99/cockpit-tools
+          marker=.github/custom-upstream-version.txt
+          current=$(tr -d '\r\n' < "$marker")
+          if [[ -z "$TARGET" ]]; then
+            TARGET=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+          fi
+          [[ "$TARGET" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ ]]
+          git check-ref-format "refs/tags/$TARGET"
+          build() {
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+            echo "synced_tag=$1" >> "$GITHUB_OUTPUT"
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          }
+          if [[ "$TARGET" != main && "$current" == "$TARGET" ]]; then
+            if [[ "$FORCE" == true ]]; then build "$current"; else echo updated=false >> "$GITHUB_OUTPUT"; fi
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream "https://github.com/$repo.git"
+          ref="refs/tags/$TARGET"
+          if [[ "$TARGET" == main ]]; then ref=refs/heads/main; fi
+          git fetch --no-tags upstream "$ref"
+          upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
+          if git merge-base --is-ancestor "$upstream" HEAD; then
+            if [[ "$FORCE" == true ]]; then build "$current"; else echo updated=false >> "$GITHUB_OUTPUT"; fi
+            exit 0
+          fi
+          if ! git merge --no-commit --no-ff "$upstream"; then
+            git rev-parse --verify MERGE_HEAD >/dev/null
+            test -n "$(git ls-files -u)"
+          fi
+          git rm -f --ignore-unmatch -- .github/workflows/{build-matrix,codeql,release,warm-macos-release-cache}.yml
+          conflicts=$(git diff --name-only --diff-filter=U)
+          # GITHUB_TOKEN cannot push workflow edits. Report them for manual review.
+          workflows=$(git diff --cached --name-only HEAD -- .github/workflows/)
+          if [[ -n "$conflicts$workflows" ]]; then
+            git merge --abort
+            title="同步上游 $TARGET 需要手动处理"
+            body="$RUNNER_TEMP/sync-issue.md"
+            {
+              echo "自动合并已中止，main 未改动。请处理以下冲突或工作流变更："
+              echo '~~~text'
+              printf '%s\n' "$conflicts" "$workflows" | sort -u | sed '/^$/d'
+              echo '~~~'
+              echo '请在干净的本地工作区使用 Git Bash 执行并核对变更：'
+              echo '~~~bash'
+              echo 'git switch main && git pull --ff-only origin main'
+              echo "git fetch https://github.com/$repo.git $ref"
+              echo 'git merge --no-commit --no-ff FETCH_HEAD'
+              echo 'git rm -f --ignore-unmatch -- .github/workflows/{build-matrix,codeql,release,warm-macos-release-cache}.yml'
+              echo '# 解决冲突、审查工作流，逐项 git add 并通过测试后再提交'
+              echo "echo $TARGET > $marker"
+              echo "git add $marker"
+              echo "git commit -m 'chore(sync): merge upstream $TARGET'"
+              echo 'git push origin main'
+              echo '~~~'
+            } > "$body"
+            number=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" |
+              jq -sr --arg title "$title" '[.[][] | select(.pull_request == null and .title == $title)][0].number // empty')
+            if [[ -n "$number" ]]; then
+              gh issue edit "$number" --body-file "$body"
+            else
+              gh issue create --title "$title" --body-file "$body"
+            fi
+            echo updated=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$TARGET" > "$marker"
+          git add "$marker"
+          git commit -m "chore(sync): merge upstream $TARGET"
+          git push origin main
+          build "$TARGET"
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.updated == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-windows-custom.yml
+    with:
+      upstream_tag: ${{ needs.sync.outputs.synced_tag }}
+      build_sha: ${{ needs.sync.outputs.sha }}
