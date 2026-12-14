@@ -1,4 +1,5 @@
 import { browserErrorKey } from '../services/authorizationBrowserService';
+import { useCredentialProviderOAuth } from '../utils/credentialVaultNavigation';
 import { openProxyManagement } from '../utils/proxyManagementNavigation'
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
 import { containsWithScrollbar } from '../utils/scrollbarContainment';
@@ -3741,6 +3742,7 @@ export function useAccountsPageController({ onNavigate }: AccountsPageProps) {
 /** 组合业务 Controller 与独立 View，保持原组件公开调用入口不变。 */
 export function AccountsPage(props: AccountsPageProps) {
   const { launchAccount, closeLaunchDialog, confirmLaunchSwitch, ...controller } = useAccountsPageController(props);
+  useCredentialProviderOAuth('overview', () => controller.openAddModal('oauth'));
   const tier = launchAccount && getAntigravityTierBadge(launchAccount.quota);
   return <>
     <AccountsOverviewView {...controller} />

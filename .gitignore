@@ -52,3 +52,8 @@ docs/plugin-architecture-proposal.md
 .qoder/
 
 sidecars/mihomo/bin/
+
+# Custom local workspace & toolchain config
+Antigravity/
+Codex/
+.cargo/

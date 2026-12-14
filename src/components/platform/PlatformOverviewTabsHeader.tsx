@@ -31,6 +31,7 @@ import { useRemoteConfigStore } from '../../stores/useRemoteConfigStore';
 
 export type PlatformOverviewTab =
   | 'overview'
+  | 'credentials'
   | 'wakeup'
   | 'instances'
   | 'sessions'

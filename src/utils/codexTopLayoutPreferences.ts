@@ -14,6 +14,7 @@ export const CODEX_TOP_TAB_LIMIT = 5;
 
 export const CODEX_TOP_LAYOUT_TABS: CodexTab[] = [
   'overview',
+  'credentials',
   'providers',
   'wakeup',
   'instances',
@@ -40,6 +41,10 @@ export function normalizeCodexTopLayout(value: unknown, availableTabs: CodexTab[
           items.indexOf(item) === index,
       )
     : [];
+  // Preserve the relative order of saved tabs while making the new tab visible.
+  if (order.length > 0 && validTabs.has('credentials') && !order.includes('credentials')) {
+    order.splice(1, 0, 'credentials');
+  }
   for (const tab of availableTabs) {
     if (!order.includes(tab)) {
       order.push(tab);

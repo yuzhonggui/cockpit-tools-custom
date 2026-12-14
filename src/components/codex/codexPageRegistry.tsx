@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
-import { ChartNoAxesCombined, Clock3, FolderOpen, Globe2, Layers, PanelTop, Server } from 'lucide-react';
+import { ChartNoAxesCombined, Clock3, FolderOpen, Globe2, KeyRound, Layers, PanelTop, Server } from 'lucide-react';
 import type { CodexTab } from '../CodexOverviewTabsHeader';
 import { CodexIcon } from '../icons/CodexIcon';
 
@@ -9,6 +9,7 @@ export interface CodexRegisteredPage { id: CodexTab; label: string; icon: ReactN
 export function codexPageRegistry(t: TFunction): CodexRegisteredPage[] {
   return [
     { id: 'overview', label: t('overview.title'), icon: <CodexIcon className="tab-icon" /> },
+    { id: 'credentials', label: t('codex.credentials.tab', '凭据库'), icon: <KeyRound className="tab-icon" /> },
     { id: 'providers', label: t('codex.modelProviders.tab'), icon: <Server className="tab-icon" /> },
     { id: 'wakeup', label: t('codex.wakeup.tab'), icon: <Clock3 className="tab-icon" /> },
     { id: 'instances', label: t('instances.title'), icon: <Layers className="tab-icon" /> },

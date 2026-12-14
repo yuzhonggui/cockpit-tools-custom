@@ -1,0 +1,81 @@
+html:has(.relogin-helper), body:has(.relogin-helper), #root:has(.relogin-helper) {
+  height: 100%;
+  overflow: hidden;
+  margin: 0;
+  background: transparent;
+}
+
+.relogin-helper {
+  --surface: #fff;
+  --line: #d2dae5;
+  --text: #1b3047;
+  --muted: #62738b;
+  --accent: #1b52ae;
+  --tint: #edf4ff;
+  --success: #087443;
+  --success-bg: #dcfce7;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font: 500 13px/1.3 "Segoe UI", "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+  user-select: none;
+  cursor: grab;
+}
+
+[data-theme="dark"] .relogin-helper {
+  --surface: #162233;
+  --line: #384b63;
+  --text: #ecf3ff;
+  --muted: #a1b3cc;
+  --accent: #a8cbff;
+  --tint: #20395c;
+  --success: #83efbb;
+  --success-bg: #114433;
+}
+
+.relogin-helper .rh-grip { display: flex; color: var(--muted); }
+.relogin-helper .rh-email { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.relogin-helper button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  height: 36px;
+  min-width: 86px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.relogin-helper .rh-step,
+.relogin-helper .rh-continue {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+.relogin-helper .rh-continue { background: var(--tint); }
+.relogin-helper .rh-code {
+  min-width: 142px;
+  border-radius: 20px;
+  color: var(--accent);
+  background: var(--tint);
+}
+.relogin-helper b { font: 700 17px/1 Consolas, monospace; letter-spacing: 1px; }
+.relogin-helper small { min-width: 26px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.relogin-helper .rh-cancel { min-width: 32px; padding: 0; border-color: transparent; color: var(--muted); }
+.relogin-helper button:hover { background: var(--tint); border-color: var(--accent); }
+.relogin-helper .rh-cancel:hover { color: #dc5252; border-color: currentColor; }
+.relogin-helper button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.relogin-helper button[data-copied="true"] { color: var(--success); background: var(--success-bg); border-color: currentColor; }

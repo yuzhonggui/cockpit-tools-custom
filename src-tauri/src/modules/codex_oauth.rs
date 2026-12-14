@@ -132,6 +132,8 @@ struct OAuthState {
     exchange_redirect_uri: Option<String>,
     #[serde(default)]
     proxy_required: bool,
+    #[serde(default)]
+    relogin_owned: bool,
 }
 
 struct PendingOAuthProxy {
@@ -228,7 +230,7 @@ fn persist_state_to_disk(state: Option<&OAuthState>) {
     let result = match state {
         // Device auth is tied to an in-process poller. Do not restore a stale
         // device code after restart as if it were a local callback flow.
-        Some(value) if value.device_auth_id.is_some() => {
+        Some(value) if value.device_auth_id.is_some() || value.relogin_owned => {
             crate::modules::oauth_pending_state::clear(OAUTH_STATE_FILE)
         }
         Some(value) => crate::modules::oauth_pending_state::save(OAUTH_STATE_FILE, value),
@@ -380,6 +382,7 @@ fn ensure_callback_listener_for_state(app_handle: &AppHandle, state: &OAuthState
                 expected_login_id,
                 callback_url,
                 app_handle_clone,
+                state.relogin_owned,
             ));
             logger::log_info(&format!(
                 "Codex OAuth 已恢复回调监听: login_id={}, port={}",
@@ -656,6 +659,7 @@ pub async fn start_device_auth(
         device_poll_interval_seconds: Some(poll_interval_seconds),
         exchange_redirect_uri: Some(DEVICE_EXCHANGE_REDIRECT_URI.to_string()),
         proxy_required: false,
+        relogin_owned: false,
     };
     set_oauth_state(Some(state));
     tokio::spawn(poll_device_token(
@@ -869,6 +873,25 @@ fn is_callback_navigation(url: &Url, callback_port: u16) -> bool {
 }
 
 pub fn open_incognito_oauth_window(app: &AppHandle, auth_url: &str) -> Result<(), String> {
+    open_session_window(app, auth_url, OAUTH_WINDOW_LABEL, "Codex OAuth", None)
+}
+
+pub(crate) fn open_relogin_window(
+    app: &AppHandle,
+    login: &CodexOAuthLoginStartResponse,
+    label: &str,
+    title: &str,
+) -> Result<(), String> {
+    open_session_window(app, &login.auth_url, label, title, Some(&login.login_id))
+}
+
+fn open_session_window(
+    app: &AppHandle,
+    auth_url: &str,
+    label: &str,
+    title: &str,
+    relogin_id: Option<&str>,
+) -> Result<(), String> {
     hydrate_oauth_state_if_missing();
     let parsed = Url::parse(auth_url.trim())
         .map_err(|error| format!("Codex OAuth 授权地址无效: {}", error))?;
@@ -881,7 +904,10 @@ pub fn open_incognito_oauth_window(app: &AppHandle, auth_url: &str) -> Result<()
     if pending.expires_at <= now_timestamp() {
         return Err("Codex OAuth 登录已超时，请重新发起授权".to_string());
     }
-    if !authorize_url_matches_pending(&parsed, &pending) {
+    if pending.relogin_owned != relogin_id.is_some()
+        || relogin_id.is_some_and(|id| id != pending.login_id)
+        || !authorize_url_matches_pending(&parsed, &pending)
+    {
         return Err("Codex OAuth 授权地址与当前登录会话不匹配".to_string());
     }
 
@@ -896,14 +922,15 @@ pub fn open_incognito_oauth_window(app: &AppHandle, auth_url: &str) -> Result<()
     };
     let callback = Url::parse(&format!("http://localhost:{}/auth/callback", pending.port))
         .map_err(|_| "Codex OAuth callback is invalid")?;
-    build_incognito_oauth_window(
+    build_session_window(
         app,
-        OAUTH_WINDOW_LABEL,
-        "Codex OAuth",
+        label,
+        title,
         parsed,
-        callback,
+        Some(callback),
         browser_proxy,
         &pending.login_id,
+        pending.relogin_owned,
     )
 }
 
@@ -919,28 +946,79 @@ pub(crate) fn build_incognito_oauth_window(
     browser_proxy: Option<Url>,
     login_id: &str,
 ) -> Result<(), String> {
+    build_session_window(app, label, title, authorize, Some(callback), browser_proxy, login_id, false)
+}
+
+pub(crate) async fn open_security_settings_window(
+    app: &AppHandle,
+    account_id: Option<&str>,
+    label: &'static str,
+    title: &'static str,
+) -> Result<Option<crate::modules::codex_proxy_engine::NodeTunnel>, String> {
+    let id = Uuid::new_v4().to_string();
+    let route = match account_id {
+        Some(account) => resolve_reauth_egress_proxy(account).await?,
+        None => None,
+    };
+    let (proxy, tunnel) = match route {
+        Some(_) if cfg!(target_os = "macos") => return Err("PROXY_OAUTH_BROWSER_UNSUPPORTED".into()),
+        Some(url) => {
+            let prepared = prepare_proxy(id.clone(), url).await?;
+            let proxy = Url::parse(&prepared.browser_url).map_err(|_| "PROXY_OAUTH_UNAVAILABLE")?;
+            (Some(proxy), prepared.tunnel)
+        }
+        None => (None, None),
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let url = Url::parse("https://chatgpt.com/#settings/Security").map_err(|e| e.to_string())?;
+        build_session_window(&handle, label, title, url, None, proxy, &id, true)
+    })
+    .await
+    .map_err(|_| "无法创建安全设置窗口")??;
+    Ok(tunnel)
+}
+
+fn build_session_window(
+    app: &AppHandle,
+    label: &str,
+    title: &str,
+    authorize: Url,
+    callback: Option<Url>,
+    browser_proxy: Option<Url>,
+    login_id: &str,
+    relogin_owned: bool,
+) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(label) {
         window.destroy().map_err(|_| "OAuth window reset failed")?;
     }
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(authorize));
-    if let Some(proxy) = browser_proxy {
-        #[cfg(windows)]
-        {
-            // WebView2 can reuse a browser process for the same data folder,
-            // which would ignore new proxy flags or affect the main window.
-            let isolated = app
-                .path()
-                .app_cache_dir()
-                .map_err(|_| "PROXY_OAUTH_UNAVAILABLE")?
-                .join("oauth-proxy-webview")
-                .join(login_id);
-            builder = builder.data_directory(isolated);
+    #[cfg(windows)]
+    if browser_proxy.is_some() || relogin_owned {
+        // A separate WebView2 data directory isolates the session and its proxy.
+        let cache_folder = if relogin_owned && browser_proxy.is_none() {
+            "credential-relogin-webview"
+        } else {
+            "oauth-proxy-webview"
+        };
+        let mut isolated = app.path().app_cache_dir().map_err(|_| "PROXY_OAUTH_UNAVAILABLE")?
+            .join(cache_folder);
+        if browser_proxy.is_some() {
+            isolated = isolated.join(login_id);
         }
-        builder = builder.proxy_url(proxy).on_new_window(|_, _| {
+        builder = builder.data_directory(isolated);
+    }
+    #[cfg(not(windows))]
+    let _ = login_id;
+    if browser_proxy.is_some() || relogin_owned {
+        builder = builder.on_new_window(|_, _| {
             // A separate popup may not inherit this WebView's proxy. Keep the
             // opted-in flow fail closed instead of opening an uncontrolled tab.
             tauri::webview::NewWindowResponse::Deny
         });
+    }
+    if let Some(proxy) = browser_proxy {
+        builder = builder.proxy_url(proxy);
     }
     builder
         .title(title)
@@ -949,6 +1027,9 @@ pub(crate) fn build_incognito_oauth_window(
         .center()
         .incognito(true)
         .on_navigation(move |url| {
+            let Some(callback) = &callback else {
+                return url.scheme() == "https";
+            };
             if url.origin() == callback.origin()
                 && url.path() == callback.path()
                 && url.username().is_empty()
@@ -1459,25 +1540,21 @@ fn to_start_response(
 }
 
 fn clear_oauth_state_if_matches(expected_state: &str, expected_login_id: &str) {
-    let should_clear = {
-        let oauth_state = OAUTH_STATE.lock().unwrap();
-        oauth_state
-            .as_ref()
-            .is_some_and(|s| s.state == expected_state && s.login_id == expected_login_id)
-    };
-    if should_clear {
-        set_oauth_state(None);
-    }
+    clear_matching_oauth_state(|state| state.state == expected_state && state.login_id == expected_login_id);
 }
 
 fn clear_oauth_state_for_login_id(expected_login_id: &str) {
-    let should_clear = OAUTH_STATE
-        .lock()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|state| state.login_id == expected_login_id);
-    if should_clear {
-        set_oauth_state(None);
+    clear_matching_oauth_state(|state| state.login_id == expected_login_id);
+}
+
+fn clear_matching_oauth_state(matches: impl FnOnce(&OAuthState) -> bool) {
+    let mut state = OAUTH_STATE.lock().unwrap();
+    if state.as_ref().is_some_and(matches) {
+        *state = None;
+        persist_state_to_disk(None);
+        if let Ok(mut proxy) = OAUTH_PROXY.lock() {
+            proxy.take();
+        }
     }
 }
 
@@ -1485,6 +1562,22 @@ pub async fn start_oauth_login(
     app_handle: AppHandle,
     proxy_url: Option<String>,
     reauth_account_id: Option<String>,
+) -> Result<CodexOAuthLoginStartResponse, String> {
+    start_browser_oauth(app_handle, proxy_url, reauth_account_id, false).await
+}
+
+pub(crate) async fn start_relogin_oauth(
+    app_handle: AppHandle,
+    reauth_account_id: Option<String>,
+) -> Result<CodexOAuthLoginStartResponse, String> {
+    start_browser_oauth(app_handle, None, reauth_account_id, true).await
+}
+
+async fn start_browser_oauth(
+    app_handle: AppHandle,
+    proxy_url: Option<String>,
+    reauth_account_id: Option<String>,
+    relogin_owned: bool,
 ) -> Result<CodexOAuthLoginStartResponse, String> {
     let _start_guard = OAUTH_START_GATE
         .try_lock()
@@ -1532,6 +1625,9 @@ pub async fn start_oauth_login(
                 drop(oauth_state);
                 clear_oauth_state_if_matches(&expected_state, &expected_login_id);
             } else {
+                if relogin_owned || state.relogin_owned {
+                    return Err("CODEX_OAUTH_SESSION_ACTIVE".into());
+                }
                 if state.proxy_required != requested_proxy.is_some()
                     || (state.proxy_required
                         && active_proxy(&state.login_id).map_or(true, |(raw, _, _)| {
@@ -1586,6 +1682,7 @@ pub async fn start_oauth_login(
         device_poll_interval_seconds: None,
         exchange_redirect_uri: None,
         proxy_required: prepared_proxy.is_some(),
+        relogin_owned,
     };
 
     *OAUTH_PROXY.lock().map_err(|_| "PROXY_OAUTH_UNAVAILABLE")? = prepared_proxy;
@@ -1598,6 +1695,7 @@ pub async fn start_oauth_login(
         login_id.clone(),
         redirect_uri.clone(),
         app_handle,
+        relogin_owned,
     ));
 
     logger::log_info(&format!(
@@ -1619,6 +1717,7 @@ async fn start_callback_server(
     expected_login_id: String,
     callback_url: String,
     app_handle: AppHandle,
+    relogin_owned: bool,
 ) {
     use tiny_http::Response;
     let timeout = std::time::Duration::from_secs(OAUTH_TIMEOUT_SECONDS as u64);
@@ -1682,10 +1781,7 @@ async fn start_callback_server(
                 ));
 
                 if state != expected_state {
-                    logger::log_warn(&format!(
-                        "Codex OAuth 回调 state 不匹配: login_id={}, expected_state={}, actual_state={}",
-                        expected_login_id, expected_state, state
-                    ));
+                    logger::log_warn("Codex OAuth step=callback reason=state_mismatch");
                     let response = Response::from_string("State mismatch").with_status_code(400);
                     let _ = request.respond(response);
                     continue;
@@ -1702,12 +1798,7 @@ async fn start_callback_server(
                 }
 
                 if code.is_empty() {
-                    let mut param_keys = params.keys().cloned().collect::<Vec<_>>();
-                    param_keys.sort();
-                    logger::log_warn(&format!(
-                        "Codex OAuth 回调缺少 code: login_id={}, param_keys={:?}",
-                        expected_login_id, param_keys
-                    ));
+                    logger::log_warn("Codex OAuth step=callback reason=missing_code");
                     let response = Response::from_string("Missing code").with_status_code(400);
                     let _ = request.respond(response);
                     continue;
@@ -1750,7 +1841,7 @@ async fn start_callback_server(
                         {
                             state_data.code = Some(code.clone());
                             persist_state_to_disk(Some(state_data));
-                            Some(state_data.login_id.clone())
+                            (!state_data.relogin_owned).then(|| state_data.login_id.clone())
                         } else {
                             None
                         }
@@ -1782,7 +1873,7 @@ async fn start_callback_server(
                 }
 
                 break;
-            } else if url.starts_with("/cancel") {
+            } else if !relogin_owned && url.starts_with("/cancel") {
                 let response = Response::from_string("Login cancelled").with_status_code(200);
                 let _ = request.respond(response);
                 clear_oauth_state_if_matches(&expected_state, &expected_login_id);
@@ -1806,6 +1897,9 @@ async fn start_callback_server(
             "Codex OAuth 已在超时后清理状态: login_id={}",
             expected_login_id
         ));
+        if relogin_owned {
+            return;
+        }
         let _ = app_handle.emit(
             "codex-oauth-login-timeout",
             CodexOAuthLoginTimeoutEvent {
@@ -1970,6 +2064,22 @@ const OAUTH_SESSION_MISSING: &str =
     "CODEX_OAUTH_RESTART_REQUIRED: OAuth 状态不存在，请重新发起授权";
 
 pub async fn complete_oauth_login(login_id: &str) -> Result<CodexOAuthCompletion, String> {
+    complete_browser_oauth(login_id, false).await
+}
+
+pub(crate) fn relogin_callback_ready(login_id: &str) -> Result<bool, String> {
+    let guard = OAUTH_STATE.lock().unwrap();
+    let state = guard.as_ref().filter(|state| {
+        state.relogin_owned && state.login_id == login_id && state.expires_at > now_timestamp()
+    }).ok_or(OAUTH_SESSION_MISSING)?;
+    Ok(state.code.is_some())
+}
+
+pub(crate) async fn complete_relogin_oauth(login_id: &str) -> Result<CodexOAuthCompletion, String> {
+    complete_browser_oauth(login_id, true).await
+}
+
+async fn complete_browser_oauth(login_id: &str, relogin_owned: bool) -> Result<CodexOAuthCompletion, String> {
     hydrate_oauth_state_if_missing();
     let attempt_id = COMPLETE_ATTEMPT_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     let started_at_ms = chrono::Utc::now().timestamp_millis();
@@ -1985,7 +2095,7 @@ pub async fn complete_oauth_login(login_id: &str) -> Result<CodexOAuthCompletion
         if state.expires_at <= now_timestamp() {
             return Err("OAuth 登录已超时，请重新发起授权".to_string());
         }
-        if state.login_id != login_id {
+        if state.login_id != login_id || state.relogin_owned != relogin_owned {
             logger::log_warn(&format!(
                 "Codex OAuth loginId 不匹配: attempt_id={}, requested={}, current={}",
                 attempt_id, login_id, state.login_id
@@ -2031,11 +2141,9 @@ pub async fn complete_oauth_login(login_id: &str) -> Result<CodexOAuthCompletion
         Err(e) => {
             let finished_ms = chrono::Utc::now().timestamp_millis();
             logger::log_error(&format!(
-                "Codex OAuth 完成登录失败: attempt_id={}, login_id={}, duration_ms={}, error={}",
+                "Codex OAuth step=complete reason=exchange_failed attempt_id={} duration_ms={}",
                 attempt_id,
-                login_id,
-                finished_ms - started_at_ms,
-                e
+                finished_ms - started_at_ms
             ));
             return Err(e);
         }
@@ -2050,7 +2158,7 @@ pub async fn complete_oauth_login(login_id: &str) -> Result<CodexOAuthCompletion
         }),
     );
 
-    set_oauth_state(None);
+    clear_oauth_state_for_login_id(login_id);
 
     logger::log_info(&format!(
         "Codex OAuth 完成并清理状态: attempt_id={}, login_id={}, duration_ms={}",
@@ -2066,12 +2174,15 @@ pub async fn complete_oauth_login(login_id: &str) -> Result<CodexOAuthCompletion
 
 pub fn cancel_oauth_flow_for(login_id: Option<&str>) -> Result<(), String> {
     hydrate_oauth_state_if_missing();
-    let port = {
+    let (port, current_login_id, relogin_owned) = {
         let oauth_state = OAUTH_STATE.lock().unwrap();
         let Some(current) = oauth_state.as_ref() else {
             logger::log_info("Codex OAuth 取消请求已忽略：当前无活动流程");
             return Ok(());
         };
+        if current.relogin_owned && login_id.is_none() {
+            return Err("CODEX_OAUTH_SESSION_ACTIVE".into());
+        }
         logger::log_info(&format!(
             "Codex OAuth 收到取消请求: current_login_id={}, current_port={}",
             current.login_id, current.port,
@@ -2087,12 +2198,11 @@ pub fn cancel_oauth_flow_for(login_id: Option<&str>) -> Result<(), String> {
             }
         }
 
-        let port = current.port;
-        port
+        (current.port, current.login_id.clone(), current.relogin_owned)
     };
-    set_oauth_state(None);
+    clear_oauth_state_for_login_id(&current_login_id);
 
-    if port > 0 {
+    if port > 0 && !relogin_owned {
         notify_cancel(port);
     }
     logger::log_info(&format!(
@@ -2109,7 +2219,7 @@ pub fn submit_callback_url(login_id: &str, callback_url: &str) -> Result<(), Str
         let state = guard
             .as_ref()
             .ok_or_else(|| OAUTH_SESSION_MISSING.to_string())?;
-        if state.login_id != login_id {
+        if state.login_id != login_id || state.relogin_owned {
             return Err("OAuth loginId 不匹配".to_string());
         }
         (state.state.clone(), state.port)

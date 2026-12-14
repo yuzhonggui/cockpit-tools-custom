@@ -1,4 +1,5 @@
 import { ExternalAuthorizationAction } from '../components/authorization/ExternalAuthorizationAction';
+import { useCredentialProviderOAuth } from '../utils/credentialVaultNavigation';
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
 import { ProviderAccountProxyButton } from '../components/codex/ProviderAccountProxyButton';
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
@@ -182,6 +183,8 @@ export function KiroAccountsPage() {
     currentAccountId,
     formatDate, normalizeTag,
   } = page;
+
+  useCredentialProviderOAuth('kiro', () => openAddModal('oauth'));
 
   const grouping = usePlatformAccountGroups('kiro', () => toggleSelectAll(Array.from(selected)));
 

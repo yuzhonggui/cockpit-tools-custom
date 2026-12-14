@@ -1,3 +1,4 @@
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { reloadSideNavPreferences } from './stores/useSideNavLayoutStore';
 import { reloadUiTimeDisplayPreference } from './stores/useUiConfigStore';
 import { installTauriEventCleanupGuard, subscribeTauriEvent } from "./utils/tauriEventListener";
@@ -12,7 +13,7 @@ import {
   markFrontendReady,
   recordFrontendStage,
 } from "./utils/errorReporter";
-import { setBootSplashStage } from "./utils/bootSplash";
+import { dismissBootSplash, setBootSplashStage } from "./utils/bootSplash";
 import { applyPlatformLayoutSnapshot, hydrateUiPreferences } from "./utils/uiPreferences";
 import { applyDurableUiSnapshot, hydrateDurableUiSettings } from "./utils/durableUiSettings";
 import { installAppScrollbars } from './utils/appScrollbars';
@@ -24,6 +25,13 @@ setBootSplashStage("script_loaded");
 void initI18n();
 
 void (async () => {
+  if (getCurrentWindow().label === 'credential-relogin-helper') {
+    const { default: Helper } = await import('./pages/ReloginHelperBarWindow');
+    ReactDOM.createRoot(document.getElementById('root')!).render(<Helper />);
+    dismissBootSplash();
+    markFrontendReady("react_mounted");
+    return;
+  }
   const { default: App } = await import("./App");
 
   const rootElement = document.getElementById("root");

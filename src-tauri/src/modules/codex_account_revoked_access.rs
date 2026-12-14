@@ -1,5 +1,17 @@
 // Specific upstream revocation is terminal for this credential. Generic
 // 401/403, proxy errors and refresh-token ownership conflicts are not revocation.
+pub(crate) fn quota_error_indicates_expired_oauth(error: &crate::models::codex::CodexQuotaErrorInfo) -> bool {
+    const CODES: &[&str] = &[
+        "token_revoked", "token_invalidated", "refresh_token_invalidated",
+        "refresh_token_expired", "invalid_grant", "invalid_refresh_token",
+    ];
+    let matches = |text: &str| {
+        text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+            .any(|word| CODES.iter().any(|code| word.eq_ignore_ascii_case(code)))
+    };
+    error.code.as_deref().is_some_and(matches) || matches(&error.message)
+}
+
 pub(crate) fn account_has_known_access_token_revocation(account: &CodexAccount) -> bool {
     if account.is_api_key_auth()
         || account.is_agent_identity_auth()

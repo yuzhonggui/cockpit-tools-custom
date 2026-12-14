@@ -1,4 +1,5 @@
 import { ExternalAuthorizationAction } from '../components/authorization/ExternalAuthorizationAction';
+import { useCredentialProviderOAuth } from '../utils/credentialVaultNavigation';
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
 import { ProviderAccountProxyButton } from '../components/codex/ProviderAccountProxyButton';
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
@@ -160,6 +161,8 @@ export function GitHubCopilotAccountsPage() {
     currentAccountId,
     formatDate,
   } = page;
+
+  useCredentialProviderOAuth('github-copilot', () => openAddModal('oauth'));
 
   const grouping = usePlatformAccountGroups('github_copilot', () => toggleSelectAll(Array.from(selected)));
 

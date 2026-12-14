@@ -1,4 +1,5 @@
 import { ExternalAuthorizationAction } from '../components/authorization/ExternalAuthorizationAction';
+import { useCredentialProviderOAuth } from '../utils/credentialVaultNavigation';
 import { useTranslation } from 'react-i18next';
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
 import { ProviderAccountProxyButton } from '../components/codex/ProviderAccountProxyButton';
@@ -224,6 +225,8 @@ export function CursorAccountsPage() {
 
   const accounts = store.accounts;
   const loading = store.loading;
+
+  useCredentialProviderOAuth('cursor', () => openAddModal('oauth'));
 
   const grouping = usePlatformAccountGroups('cursor', () => toggleSelectAll(Array.from(selected)));
 

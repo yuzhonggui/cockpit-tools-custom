@@ -1,4 +1,30 @@
 {
+  "credentialVault": {
+    "logoutThenRelogin": "Sign out and sign in",
+    "queue": {
+      "logoutHint": "Check the ChatGPT account, then select “Log out of all devices” in Security. Confirm within 10 minutes to continue.",
+      "confirmLogout": "Signed out, start sign-in",
+      "cancelLogout": "Cancel"
+    },
+    "status": {
+      "waiting_logout_all": "Waiting for sign-out"
+    }
+  },
+  "reloginHelper": {
+    "security": "① Security",
+    "authorize": "② Reauthorize",
+    "confirmLogout": "Signed out → Sign in",
+    "email": "Email",
+    "password": "Password",
+    "code": "Copy 2FA code",
+    "copied": "Copied",
+    "cancel": "Cancel sign-in",
+    "drag": "Drag toolbar",
+    "done": "No active sign-in",
+    "error": "Failed. Try again",
+    "focus": "Copied. Focus sign-in",
+    "loading": "Loading…"
+  },
   "antigravityLaunch": {
     "desktopRestartRequired": "Account switched. Close and reopen the Antigravity desktop app to apply the change.",
     "standaloneAcp": "Sync standalone ACP / IDE plugin",

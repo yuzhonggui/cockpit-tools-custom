@@ -1,4 +1,5 @@
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
+import { useCredentialProviderOAuth } from '../utils/credentialVaultNavigation';
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
 import { ProviderAccountProxyButton } from '../components/codex/ProviderAccountProxyButton';
 import { LaunchPathSettingsButton } from '../components/LaunchPathSettingsButton';
@@ -1183,6 +1184,12 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
     resetAddModalState(activeSubPlatform);
     setShowAddModal(true);
   };
+
+  useCredentialProviderOAuth('claude', () => {
+    setActiveSection('cli');
+    resetAddModalState('cli');
+    setShowAddModal(true);
+  });
 
   function clearDesktopGatewayModelDiscoveryStatus() {
     setDesktopGatewayModelsLoading(false);

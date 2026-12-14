@@ -1,0 +1,274 @@
+use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+
+use crate::modules::{
+    codex_account,
+    credential_vault::{
+        with_vault, CredentialBatchImportResult, CredentialRecordSummary, CredentialUpsertInput,
+        MfaSyncResult, TotpCodePreview, Vault,
+    },
+    relogin_driver_codex::HELPER_WINDOW_LABEL,
+    relogin_queue::{self, ReloginDaemonSnapshot},
+};
+
+fn require_main(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("该命令只能从应用主窗口调用".into());
+    }
+    require_local_origin(window)
+}
+
+fn require_relogin_helper_or_main(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() != HELPER_WINDOW_LABEL {
+        return require_main(window);
+    }
+    require_local_origin(window)
+}
+
+fn active_credential_id() -> Result<String, String> {
+    let state = relogin_queue::get_state()?;
+    state
+        .queue
+        .into_iter()
+        .find(|item| Some(&item.id) == state.active_item_id.as_ref() && item.platform == "codex")
+        .and_then(|item| item.credential_id)
+        .ok_or_else(|| "没有活跃的重登凭据".into())
+}
+
+fn require_local_origin(window: &WebviewWindow) -> Result<(), String> {
+    let url = window.url().map_err(|_| "无法验证命令来源")?;
+    let app_origin = (matches!(url.scheme(), "http" | "https")
+        && url.host_str() == Some("tauri.localhost")
+        && url.port().is_none())
+        || (url.scheme() == "tauri" && url.host_str() == Some("localhost"));
+    let dev_origin = tauri::is_dev()
+        && window
+            .app_handle()
+            .config()
+            .build
+            .dev_url
+            .as_ref()
+            .is_some_and(|dev| url.origin() == dev.origin());
+    if !app_origin && !dev_origin {
+        return Err("该命令只能从应用本地页面调用".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn credential_vault_list(
+    window: WebviewWindow,
+    platform: Option<String>,
+    query: Option<String>,
+) -> Result<Vec<CredentialRecordSummary>, String> {
+    require_relogin_helper_or_main(&window)?;
+    let helper = window.label() == HELPER_WINDOW_LABEL;
+    tauri::async_runtime::spawn_blocking(move || {
+        if helper {
+            let id = active_credential_id()?;
+            return Ok(Vault::open_current()?
+                .list(Some("codex"), query.as_deref())?
+                .into_iter()
+                .filter(|r| r.id == id)
+                .collect());
+        }
+        let mut records = Vault::open_current()?.list(platform.as_deref(), query.as_deref())?;
+        let accounts = if records.iter().any(|record| record.platform == "codex") {
+            codex_account::list_accounts_checked().ok()
+        } else {
+            None
+        };
+        for record in &mut records {
+            record.account_status = if record.platform == "codex" {
+                accounts
+                    .as_ref()
+                    .map(|accounts| relogin_queue::credential_account_status(record, accounts))
+            } else {
+                record.linked_account_id.is_none().then_some("unlinked")
+            };
+        }
+        Ok(records)
+    })
+    .await
+    .map_err(|_| "凭据库读取任务失败")?
+}
+
+#[tauri::command]
+pub async fn credential_vault_upsert(
+    window: WebviewWindow,
+    app: AppHandle,
+    input: CredentialUpsertInput,
+) -> Result<CredentialRecordSummary, String> {
+    require_main(&window)?;
+    let result = with_vault(move |v| v.upsert(input)).await?;
+    relogin_queue::notify_changed(&app);
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn credential_vault_batch_import(
+    window: WebviewWindow,
+    app: AppHandle,
+    platform: String,
+    raw_text: String,
+) -> Result<CredentialBatchImportResult, String> {
+    require_main(&window)?;
+    let result = with_vault(move |v| v.batch_import(&platform, &raw_text)).await?;
+    relogin_queue::notify_changed(&app);
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn credential_vault_delete(
+    window: WebviewWindow,
+    app: AppHandle,
+    ids: Vec<String>,
+) -> Result<usize, String> {
+    require_main(&window)?;
+    let (deleted, ids) = with_vault(move |v| Ok((v.delete(&ids)?, ids))).await?;
+    relogin_queue::credentials_deleted(&app, &ids);
+    Ok(deleted)
+}
+
+#[tauri::command]
+pub async fn credential_vault_sync_from_mfa(
+    window: WebviewWindow,
+    platform: Option<String>,
+) -> Result<MfaSyncResult, String> {
+    require_main(&window)?;
+    with_vault(move |v| v.sync_totp_from_mfa_vault(platform.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn credential_vault_get_totp_code(
+    window: WebviewWindow,
+    id: String,
+) -> Result<TotpCodePreview, String> {
+    require_relogin_helper_or_main(&window)?;
+    if window.label() != "main" && active_credential_id()? != id {
+        return Err("重登任务已变更".into());
+    }
+    with_vault(move |v| v.get_totp_code(&id)).await
+}
+
+#[tauri::command]
+pub async fn credential_vault_copy_secret(
+    window: WebviewWindow,
+    id: String,
+    field: String,
+) -> Result<String, String> {
+    require_relogin_helper_or_main(&window)?;
+    if window.label() != "main" {
+        if field != "password" || active_credential_id()? != id {
+            return Err("无效的重登凭据请求".into());
+        }
+        let target = id.clone();
+        let password = with_vault(move |v| v.copy_secret(&target, &field)).await?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            if active_credential_id()? != id {
+                return Err("重登任务已变更".into());
+            }
+            window
+                .clipboard()
+                .write_text(password)
+                .map_err(|_| "无法写入剪贴板")?;
+            Ok(String::new())
+        })
+        .await
+        .map_err(|_| "剪贴板任务失败")?;
+    }
+    with_vault(move |v| v.copy_secret(&id, &field)).await
+}
+
+#[tauri::command]
+pub async fn relogin_queue_get_state(
+    window: WebviewWindow,
+) -> Result<ReloginDaemonSnapshot, String> {
+    require_relogin_helper_or_main(&window)?;
+    relogin_queue::get_state()
+}
+
+#[tauri::command]
+pub async fn relogin_queue_set_daemon_enabled(
+    window: WebviewWindow,
+    app: AppHandle,
+    enabled: bool,
+) -> Result<ReloginDaemonSnapshot, String> {
+    require_main(&window)?;
+    relogin_queue::set_daemon_enabled(&app, enabled).await
+}
+
+#[tauri::command]
+pub async fn relogin_queue_scan_now(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<ReloginDaemonSnapshot, String> {
+    require_main(&window)?;
+    relogin_queue::scan_now(&app).await
+}
+
+#[tauri::command]
+pub async fn relogin_queue_trigger_now(
+    window: WebviewWindow,
+    app: AppHandle,
+    credential_ids: Vec<String>,
+) -> Result<ReloginDaemonSnapshot, String> {
+    require_main(&window)?;
+    relogin_queue::trigger_now(&app, credential_ids).await
+}
+
+#[tauri::command]
+pub async fn relogin_queue_trigger_logout_then_relogin(
+    window: WebviewWindow,
+    app: AppHandle,
+    credential_id: String,
+) -> Result<ReloginDaemonSnapshot, String> {
+    require_main(&window)?;
+    relogin_queue::trigger_logout_then_relogin(&app, credential_id).await
+}
+
+#[tauri::command]
+pub async fn relogin_queue_confirm_logout_complete(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<ReloginDaemonSnapshot, String> {
+    require_relogin_helper_or_main(&window)?;
+    relogin_queue::confirm_logout_complete(&app)
+}
+
+#[tauri::command]
+pub async fn relogin_queue_remove_item(
+    window: WebviewWindow,
+    app: AppHandle,
+    item_id: String,
+) -> Result<ReloginDaemonSnapshot, String> {
+    require_main(&window)?;
+    relogin_queue::remove_item(&app, &item_id).await
+}
+
+#[tauri::command]
+pub async fn relogin_queue_focus_window(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<(), String> {
+    require_relogin_helper_or_main(&window)?;
+    relogin_queue::focus_window(&app).await
+}
+
+#[tauri::command]
+pub async fn relogin_queue_cancel_active(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<ReloginDaemonSnapshot, String> {
+    require_relogin_helper_or_main(&window)?;
+    relogin_queue::cancel_active(&app)
+}
+
+#[tauri::command]
+pub async fn relogin_queue_flush_writebacks(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<ReloginDaemonSnapshot, String> {
+    require_main(&window)?;
+    relogin_queue::flush_writebacks(&app).await
+}

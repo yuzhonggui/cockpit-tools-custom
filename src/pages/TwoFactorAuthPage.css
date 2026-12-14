@@ -7,6 +7,11 @@
   gap: 20px;
 }
 
+.two-factor-credential-shortcut {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .two-factor-query-page .mfa-vault-workspace {
   display: flex;
   flex-direction: column;

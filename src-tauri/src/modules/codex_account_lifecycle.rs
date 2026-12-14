@@ -470,12 +470,40 @@ fn resolve_reauth_target_account_id(
 }
 
 fn upsert_account_with_hints_and_reauth_target(
+    tokens: CodexTokens,
+    account_id_hint: Option<String>,
+    organization_id_hint: Option<String>,
+    subscription_active_until_hint: Option<String>,
+    reauth_target_account_id: Option<&str>,
+    selected_proxy: Option<String>,
+) -> Result<CodexAccount, String> {
+    upsert_oauth_account_checked(
+        tokens, account_id_hint, organization_id_hint, subscription_active_until_hint,
+        reauth_target_account_id, selected_proxy, None,
+    )
+}
+
+pub(crate) fn upsert_relogin_account(
+    tokens: CodexTokens,
+    target: Option<&str>,
+    email: &str,
+    expected_generation: Option<u64>,
+    proxy_url: Option<String>,
+) -> Result<CodexAccount, String> {
+    let proxy = proxy_url.filter(|_| target.is_none())
+        .map(|value| crate::modules::codex_proxy_runtime::normalize_binding(&value))
+        .transpose()?;
+    upsert_oauth_account_checked(tokens, None, None, None, target, proxy, Some((email, expected_generation)))
+}
+
+fn upsert_oauth_account_checked(
     mut tokens: CodexTokens,
     account_id_hint: Option<String>,
     organization_id_hint: Option<String>,
     subscription_active_until_hint: Option<String>,
     reauth_target_account_id: Option<&str>,
     selected_proxy: Option<String>,
+    relogin: Option<(&str, Option<u64>)>,
 ) -> Result<CodexAccount, String> {
     crate::modules::codex_auth_diagnostic::log_event(
         if reauth_target_account_id.is_some() {
@@ -542,7 +570,35 @@ fn upsert_account_with_hints_and_reauth_target(
         })
         .unwrap_or_else(|| generated_id.clone());
 
-    let mut account = if let Some(mut acc) = load_account(&existing_id) {
+    let existing = load_account(&existing_id);
+    if let Some((expected_email, expected_generation)) = relogin {
+        if !email.trim().eq_ignore_ascii_case(expected_email.trim())
+            || reauth_target_account_id.is_some() && !has_reauth_target
+        {
+            return Err("CODEX_RELOGIN_IDENTITY_MISMATCH".into());
+        }
+        if let Some(current) = &existing {
+            let (stored_user, stored_account, stored_org) = verified_oauth_identity_fields(current);
+            for (stored, received) in [
+                (stored_user.as_deref(), user_id.as_deref()),
+                (stored_account.as_deref(), account_id.as_deref()),
+                (stored_org.as_deref(), organization_id.as_deref()),
+            ] {
+                if stored.is_some() && stored != received {
+                    return Err("CODEX_RELOGIN_IDENTITY_MISMATCH".into());
+                }
+            }
+            // A retry can find its own write after a crash before the vault checkpoint.
+            let same_tokens = current.tokens.access_token == tokens.access_token
+                && current.tokens.id_token == tokens.id_token
+                && tokens.refresh_token.as_ref().map_or(true, |token| current.tokens.refresh_token.as_ref() == Some(token));
+            if !same_tokens && expected_generation != Some(current.token_generation) {
+                return Err("CODEX_RELOGIN_STALE_WRITEBACK".into());
+            }
+        }
+    }
+
+    let mut account = if let Some(mut acc) = existing {
         // 更新现有账号
         tokens = retain_existing_refresh_token_if_missing(tokens, Some(&acc));
         acc.tokens = tokens;
@@ -610,7 +666,9 @@ fn upsert_account_with_hints_and_reauth_target(
     // 远端 API 鉴权拒绝描述的是旧 access_token。OAuth 已换入新凭据后继续
     // 保留它，会让 sidecar 账号池错误地把新凭据当成仍被远端拒绝。
     // 普通额度、限流和网络错误仍由额度状态独立保留和刷新。
-    if account_has_remote_api_auth_rejection(&account) {
+    if account_has_remote_api_auth_rejection(&account)
+        || relogin.is_some() && account.quota_error.as_ref().is_some_and(quota_error_indicates_expired_oauth)
+    {
         account.quota_error = None;
     }
 

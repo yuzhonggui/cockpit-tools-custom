@@ -1,11 +1,75 @@
 //! Windows memory pressure and working-set management for the host and its main WebView.
 
+#[cfg(target_os = "windows")]
+struct VisibilityQueue {
+    last: Option<bool>,
+    pending: std::collections::VecDeque<bool>,
+}
+
+#[cfg(target_os = "windows")]
+impl VisibilityQueue {
+    const fn new() -> Self {
+        Self {
+            last: Some(true),
+            pending: std::collections::VecDeque::new(),
+        }
+    }
+
+    // Only the first transition schedules a drain. Later transitions share
+    // that task, so runtime scheduling cannot reverse hide/restore events.
+    fn enqueue(&mut self, visible: bool) -> bool {
+        if self.last == Some(visible) {
+            return false;
+        }
+        self.last = Some(visible);
+        self.pending.push_back(visible);
+        self.pending.len() == 1
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn queue_main_visibility<R: tauri::Runtime>(app: tauri::AppHandle<R>, visible: bool) {
+    use tauri::{Emitter, EventTarget};
+
+    static QUEUE: std::sync::Mutex<VisibilityQueue> = std::sync::Mutex::new(VisibilityQueue::new());
+    if !QUEUE.lock().unwrap().enqueue(visible) {
+        return;
+    }
+
+    // Posting from a worker forces a new UI turn after Wry drops its lock.
+    // Never hold the queue lock across a Tauri call.
+    tauri::async_runtime::spawn(async move {
+        let emitter = app.clone();
+        if let Err(error) = app.run_on_main_thread(move || {
+            let events = std::mem::take(&mut QUEUE.lock().unwrap().pending);
+            for visible in events {
+                if let Err(error) = emitter.emit_to(
+                    EventTarget::webview_window("main"),
+                    "main-window-content-visibility",
+                    visible,
+                ) {
+                    super::logger::log_warn(&format!(
+                        "[Memory] Failed to emit main window visibility ({visible}): {error}"
+                    ));
+                }
+            }
+        }) {
+            let mut queue = QUEUE.lock().unwrap();
+            queue.pending.clear();
+            queue.last = None;
+            drop(queue);
+            super::logger::log_warn(&format!(
+                "[Memory] Failed to schedule main window visibility: {error}"
+            ));
+        }
+    });
+}
+
 /// Lower the WebView2 memory target while the window is hidden or minimized.
 /// The controller remains active for frontend timers that refresh account quotas.
 #[cfg(target_os = "windows")]
 pub(crate) fn sync_main_webview_memory_target<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use tauri::{Emitter, EventTarget, Manager};
+    use tauri::Manager;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -16,7 +80,6 @@ pub(crate) fn sync_main_webview_memory_target<R: tauri::Runtime>(app: &tauri::Ap
     };
     use windows_core::Interface;
 
-    static LAST_VISIBLE: AtomicBool = AtomicBool::new(true);
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -31,17 +94,7 @@ pub(crate) fn sync_main_webview_memory_target<R: tauri::Runtime>(app: &tauri::Ap
         let hwnd = HWND(handle as _);
         // SAFETY: hwnd is the native handle of the main window on this UI thread.
         let visible = unsafe { !IsIconic(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() };
-        if visible != LAST_VISIBLE.load(Ordering::Relaxed)
-            && app
-                .emit_to(
-                    EventTarget::webview_window("main"),
-                    "main-window-content-visibility",
-                    visible,
-                )
-                .is_ok()
-        {
-            LAST_VISIBLE.store(visible, Ordering::Relaxed);
-        }
+        queue_main_visibility(app, visible);
         // SAFETY: Wry provides the live controller on its owning UI thread.
         unsafe {
             let (target, label) = if visible {
@@ -162,6 +215,34 @@ fn windows_trim_working_set() {
 #[cfg(test)]
 mod tests {
     use super::trim_idle_process_memory;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn visibility_ignores_initial_and_repeated_states() {
+        let mut queue = super::VisibilityQueue::new();
+        assert!(!queue.enqueue(true));
+        assert!(queue.enqueue(false));
+        assert!(!queue.enqueue(false));
+        assert_eq!(queue.pending.pop_front(), Some(false));
+        assert!(!queue.enqueue(false));
+        assert!(queue.enqueue(true));
+        assert_eq!(queue.pending.pop_front(), Some(true));
+        assert!(queue.pending.is_empty());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn rapid_visibility_changes_share_one_ordered_drain() {
+        let mut queue = super::VisibilityQueue::new();
+        assert!(queue.enqueue(false));
+        for visible in [true, false, false, true] {
+            assert!(!queue.enqueue(visible));
+        }
+        let batch = std::mem::take(&mut queue.pending);
+        assert_eq!(batch, [false, true, false, true]);
+        assert!(!queue.enqueue(true));
+        assert!(queue.enqueue(false));
+    }
 
     #[test]
     fn trim_idle_process_memory_does_not_panic() {

@@ -582,6 +582,7 @@ pub fn run() {
             }
 
             modules::provider_token_keeper::ensure_started(app.handle().clone());
+            modules::relogin_queue::ensure_started(app.handle().clone());
             modules::auto_local_import::ensure_started(app.handle().clone());
             // 官方客户端临时登录会留下一次性 profile，成功/失败/取消都会清理；
             // 这里额外启动巡检，兜住异常退出后残留的临时目录与钥匙串条目。
@@ -990,6 +991,23 @@ pub fn run() {
             commands::system::read_legacy_webkit_vault,
             commands::system::import_mfa_vault_batch,
             commands::system::change_mfa_vault,
+            commands::credential_vault::credential_vault_list,
+            commands::credential_vault::credential_vault_upsert,
+            commands::credential_vault::credential_vault_batch_import,
+            commands::credential_vault::credential_vault_delete,
+            commands::credential_vault::credential_vault_sync_from_mfa,
+            commands::credential_vault::credential_vault_get_totp_code,
+            commands::credential_vault::credential_vault_copy_secret,
+            commands::credential_vault::relogin_queue_get_state,
+            commands::credential_vault::relogin_queue_set_daemon_enabled,
+            commands::credential_vault::relogin_queue_scan_now,
+            commands::credential_vault::relogin_queue_trigger_now,
+            commands::credential_vault::relogin_queue_trigger_logout_then_relogin,
+            commands::credential_vault::relogin_queue_confirm_logout_complete,
+            commands::credential_vault::relogin_queue_remove_item,
+            commands::credential_vault::relogin_queue_focus_window,
+            commands::credential_vault::relogin_queue_cancel_active,
+            commands::credential_vault::relogin_queue_flush_writebacks,
             commands::system::load_apikey_fun_vault,
             commands::system::write_apikey_fun_vault,
             commands::system::schedule_apikey_fun_recovery_checkpoint,

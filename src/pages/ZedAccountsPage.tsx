@@ -1,4 +1,5 @@
 import { ExternalAuthorizationAction } from '../components/authorization/ExternalAuthorizationAction';
+import { useCredentialProviderOAuth } from '../utils/credentialVaultNavigation';
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
 import { ProviderAccountProxyButton } from '../components/codex/ProviderAccountProxyButton';
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
@@ -338,6 +339,8 @@ export function ZedAccountsPage() {
     formatDate,
     normalizeTag,
   } = page;
+
+  useCredentialProviderOAuth('zed', () => openAddModal('oauth'));
 
   const grouping = usePlatformAccountGroups('zed', () => toggleSelectAll(Array.from(selected)));
 

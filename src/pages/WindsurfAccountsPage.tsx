@@ -1,4 +1,5 @@
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
+import { useCredentialProviderOAuth } from '../utils/credentialVaultNavigation';
 import { ProviderAccountProxyButton } from '../components/codex/ProviderAccountProxyButton';
 import { ResponsiveDisclosure } from '../components/ResponsiveDisclosure';
 import { useAccountsOverviewFilterState } from '../hooks/useAccountsOverviewFilterState';
@@ -380,6 +381,8 @@ export function WindsurfAccountsPage() {
     currentAccountId,
     formatDate, normalizeTag,
   } = page;
+
+  useCredentialProviderOAuth('windsurf', () => openAddModal('devin'));
 
   const handleDevinAuthorized = useCallback(() => {
     void store.fetchAccounts().then(() => emitAccountsChanged({ platformId: 'windsurf', reason: 'oauth' }));

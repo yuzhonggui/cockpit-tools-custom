@@ -366,6 +366,62 @@ pub fn read(list: VaultList) -> Result<VaultSnapshot, String> {
     read_at(&account::get_data_dir()?, list)
 }
 
+pub(crate) fn saved_totp_secrets_at(root: &Path) -> Result<Vec<(String, String)>, String> {
+    let path = root.join(FILE);
+    if !path.try_exists().map_err(|error| error.to_string())? {
+        return Ok(Vec::new());
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(sqlite_error)?;
+    conn.busy_timeout(Duration::from_millis(150))
+        .map_err(sqlite_error)?;
+    if conn
+        .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+        .map_err(sqlite_error)?
+        != VERSION
+    {
+        return Err("2FA 数据库版本不受支持".into());
+    }
+    let mut query = conn.prepare(
+        "SELECT ciphertext FROM vault_records WHERE list=?1 AND removed=0 ORDER BY time DESC, identity",
+    ).map_err(sqlite_error)?;
+    let mut rows = query.query([VaultList::Saved.table_id()]).map_err(sqlite_error)?;
+    let Some(first) = rows.next().map_err(sqlite_error)? else {
+        return Ok(Vec::new());
+    };
+    let cipher = LocalVaultCipher::open(root, false)?;
+    let mut entries = Vec::new();
+    let mut row = Some(first);
+    while let Some(current) = row {
+        let content: String = current.get(0).map_err(sqlite_error)?;
+        let record: VaultRecord = cipher.unseal(VaultList::Saved.encryption_kind(), &content)?;
+        entries.push((record.account_name, record.secret));
+        row = rows.next().map_err(sqlite_error)?;
+    }
+    Ok(entries)
+}
+
+#[cfg(test)]
+pub(crate) fn seed_saved_totp_at(root: &Path, account_name: &str, secret: &str) -> Result<(), String> {
+    change_at(
+        root,
+        VaultList::Saved,
+        VaultChanges {
+            revision: 0,
+            upsert: vec![VaultRecord {
+                id: "saved-test-record".into(),
+                account_name: account_name.into(),
+                secret: secret.into(),
+                remark: None,
+                time: 1,
+            }],
+            remove: Vec::new(),
+            replace: false,
+        },
+    )?;
+    Ok(())
+}
+
 pub fn import(
     list: VaultList,
     source_id: String,

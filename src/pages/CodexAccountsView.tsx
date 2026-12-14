@@ -1,4 +1,6 @@
 import { openProxyManagement } from '../utils/proxyManagementNavigation';
+import { takeCredentialVaultRequest } from '../utils/credentialVaultNavigation';
+import { CredentialVaultPanel } from '../components/credentials/CredentialVaultPanel';
 import { CodexDeviceRestrictions } from "../components/codex/CodexDeviceRestrictions";
 import { resolveCodexAccountDisplayName } from "../utils/codexAccountDisplayName";
 import { useEffect, useMemo, useState } from "react";
@@ -150,9 +152,11 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
   useEffect(() => {
     const openPage = (event: Event) => {
       const id = (event as CustomEvent).detail;
+      if (id === 'credentials') takeCredentialVaultRequest();
       if (pageRegistry.some(page => page.id === id)) setActiveTab(id);
     };
     window.addEventListener('codex:open-builtin-page', openPage);
+    if (takeCredentialVaultRequest()) setActiveTab('credentials');
     return () => window.removeEventListener('codex:open-builtin-page', openPage);
   }, [pageRegistry, setActiveTab]);
   /** 启动预览里的 OAuth 绑定信息（仅 API Key 账号展示）。 */
@@ -235,6 +239,8 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
           <button type="button" className="btn btn-secondary compact" onClick={retry}>{t("common.retry")}</button>
         </div>
       )}
+
+      {activeTab === 'credentials' && <CredentialVaultPanel defaultPlatform="codex" maskAccountText={maskAccountText} accounts={accounts} />}
 
       {activeTab === "top-layout" && <CodexTopLayoutPage
         pages={pageRegistry}

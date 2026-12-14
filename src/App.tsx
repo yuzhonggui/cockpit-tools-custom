@@ -1,3 +1,4 @@
+import ReloginHelperBarWindow from './pages/ReloginHelperBarWindow';
 import { CLI_PATH_LABELS, isCliPathApp, readCliLaunchPath, saveCliLaunchPath, type CliPathApp } from './utils/cliLaunchPath';
 import { APP_PATH_LABELS, INSTANCE_START_COMMANDS, LAUNCH_ONLY_COMMANDS, isLaunchPathApp, readMissingLaunchPathApp, type LaunchPathApp } from './utils/appLaunchPath';
 import { useWorkbuddyAiAccountStore } from './stores/useWorkbuddyAiAccountStore';
@@ -3900,6 +3901,7 @@ function MainApp() {
 
 function App() {
   const windowLabel = getCurrentWindow().label;
+  if (windowLabel === 'credential-relogin-helper') return <ReloginHelperBarWindow />;
   const floating = windowLabel === 'floating-card' || windowLabel.startsWith('instance-floating-card-');
   return <>
     {floating ? <FloatingCardWindow /> : <MainApp />}
