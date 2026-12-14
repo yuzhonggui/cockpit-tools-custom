@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TFunction } from 'i18next';
 import type { Account, ModelQuota } from '../types/account';
+import { AccountAppearance } from '../components/platform/AccountAppearance';
 import { AntigravityQuotaSection } from '../components/AntigravityQuotaSection';
 import { buildAccountTierCounts, buildAccountTierFilterOptions } from '../utils/accountFilters';
 import {
@@ -140,9 +141,31 @@ test('Antigravity quota cells show percentages and reset times without a fee chi
   const html = renderToStaticMarkup(createElement(AntigravityQuotaSection, {
     items: getAntigravityQuotaDisplayItems(fixture, []), t,
   }));
-  assert.match(html, /Gemini · 5h<\/span>.*?ag-quota-cell-meter.*?82%.*?ag-quota-cell-reset/);
-  assert.match(html, /Gemini · Weekly<\/span>.*?ag-quota-cell-meter.*?49%.*?ag-quota-cell-reset/);
+  assert.match(html, /role="group" aria-label="Gemini"/);
+  assert.match(html, /title="Gemini · 5h">5h<\/span>.*?ag-quota-cell-meter.*?82%.*?ag-quota-cell-reset/);
+  assert.match(html, /title="Gemini · Weekly">Weekly<\/span>.*?ag-quota-cell-meter.*?49%.*?ag-quota-cell-reset/);
   assert.doesNotMatch(html, /quota-window-chip/);
+});
+
+test('only cards group paired quota windows, keeping independent models outside each pair', () => {
+  const items = getAntigravityQuotaDisplayItems(account([
+    model('3p-weekly', 53), model('gemini-5h', 82), model('gemini-weekly', 49),
+    model('gemini-carbon-wtu-weekly', 37),
+  ]), []);
+  const card = renderToStaticMarkup(createElement(AntigravityQuotaSection, { items, t }));
+  const classic = renderToStaticMarkup(createElement(AccountAppearance.Provider, { value: false },
+    createElement(AntigravityQuotaSection, { items, t })));
+  assert.doesNotMatch(classic, /ag-quota-family/);
+  assert.match(classic, />Gemini · 5h<.*?82%.*?>Gemini · Weekly<.*?49%.*?53%.*?37%/);
+  const groups = card.split('role="group" aria-label="');
+  assert.equal(groups.length, 3);
+  assert.match(groups[1], /^Gemini".*?>5h<.*?82%.*?>Weekly<.*?49%/);
+  assert.match(groups[2], /^Claude".*?>5h<.*?>—<.*?>Weekly<.*?53%/);
+  assert.match(card, /ag-quota-cell--full.*?Gemini 4 Carbon.*?37%/);
+
+  const list = renderToStaticMarkup(createElement(AntigravityQuotaSection, { items, isList: true, t }));
+  assert.doesNotMatch(list, /ag-quota-family/);
+  assert.match(list, />Gemini · 5h<.*?>Gemini · Weekly<.*?>Claude · 5h<.*?>Claude · Weekly</);
 });
 
 test('a confirmed exhausted Claude week makes the short window inactive across quota views', () => {

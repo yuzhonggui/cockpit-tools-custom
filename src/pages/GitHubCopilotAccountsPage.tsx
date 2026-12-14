@@ -1,3 +1,4 @@
+import { AccountCard } from '../components/platform/AccountAppearance';
 import { ExternalAuthorizationAction } from '../components/authorization/ExternalAuthorizationAction';
 import { useCredentialProviderOAuth } from '../utils/credentialVaultNavigation';
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
@@ -53,7 +54,7 @@ import { useProviderAccountsPage } from '../hooks/useProviderAccountsPage';
 import { MultiSelectFilterDropdown, type MultiSelectFilterOption } from '../components/MultiSelectFilterDropdown';
 import { SingleSelectFilterDropdown } from '../components/SingleSelectFilterDropdown';
 import type { GitHubCopilotAccount } from '../types/githubCopilot';
-import { getGitHubCopilotPlanBadge, hasGitHubCopilotQuotaData } from '../types/githubCopilot';
+import { getGitHubCopilotPlanBadge, getGitHubCopilotPlanBadgeLabel, hasGitHubCopilotQuotaData } from '../types/githubCopilot';
 import { compareCurrentAccountFirst } from '../utils/currentAccountSort';
 import {
   buildValidAccountsFilterOption,
@@ -266,12 +267,10 @@ export function GitHubCopilotAccountsPage() {
   }, [accounts, isAbnormalAccount, resolvePlanKey]);
 
   const tierFilterOptions = useMemo<MultiSelectFilterOption[]>(() => [
-    { value: 'FREE', label: `FREE (${tierCounts.FREE})` },
-    { value: 'PRO', label: `PRO (${tierCounts.PRO})` },
-    { value: 'PRO_PLUS', label: `PRO+ (${tierCounts.PRO_PLUS})` },
-    { value: 'BUSINESS', label: `BUSINESS (${tierCounts.BUSINESS})` },
-    { value: 'ENTERPRISE', label: `ENTERPRISE (${tierCounts.ENTERPRISE})` },
-    { value: 'UNKNOWN', label: `UNKNOWN (${tierCounts.UNKNOWN})` },
+    ...(['FREE', 'PRO', 'PRO_PLUS', 'BUSINESS', 'ENTERPRISE', 'UNKNOWN'] as const).map((value) => ({
+      value,
+      label: `${getGitHubCopilotPlanBadgeLabel(value)} (${tierCounts[value]})`,
+    })),
     buildValidAccountsFilterOption(t, tierCounts.VALID),
   ], [t, tierCounts]);
 
@@ -427,7 +426,7 @@ export function GitHubCopilotAccountsPage() {
       const hasQuotaData = hasGitHubCopilotQuotaData(account);
 
       return (
-        <div
+        <AccountCard
           key={groupKey ? `${groupKey}-${account.id}` : account.id}
           className={`ghcp-account-card ${isCurrent ? 'current' : ''} ${isSelected ? 'selected' : ''}`}
         >
@@ -585,7 +584,7 @@ export function GitHubCopilotAccountsPage() {
               </button>
             </div>
           </div>
-        </div>
+        </AccountCard>
       );
     });
 

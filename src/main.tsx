@@ -5,6 +5,7 @@ import { installTauriEventCleanupGuard, subscribeTauriEvent } from "./utils/taur
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { initI18n } from "./i18n";
+import { AccountAppearanceProvider } from "./components/platform/AccountAppearanceProvider";
 import { AppRuntimeGuard } from "./components/AppRuntimeGuard";
 import { CodexProxyEngineProvider } from "./components/codex/CodexProxyEngineProvider";
 import {
@@ -46,7 +47,9 @@ void (async () => {
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <AppRuntimeGuard>
-        <CodexProxyEngineProvider><App /></CodexProxyEngineProvider>
+        <AccountAppearanceProvider>
+          <CodexProxyEngineProvider><App /></CodexProxyEngineProvider>
+        </AccountAppearanceProvider>
       </AppRuntimeGuard>
     </React.StrictMode>,
   );

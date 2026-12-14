@@ -1,3 +1,4 @@
+import { codexServiceModelScope } from "../utils/codexModelRoutingValue";
 import { openProxyManagement } from '../utils/proxyManagementNavigation';
 import { takeCredentialVaultRequest } from '../utils/credentialVaultNavigation';
 import { CredentialVaultPanel } from '../components/credentials/CredentialVaultPanel';
@@ -39,7 +40,7 @@ import { useCodexTopLayoutPreference } from "../hooks/useCodexTopLayoutPreferenc
 
 import { codexPageRegistry } from '../components/codex/codexPageRegistry';
 
-export type CodexAccountsViewProps = ReturnType<typeof useCodexAccountsPageController>;
+export type CodexAccountsViewProps = ReturnType<typeof useCodexAccountsPageController> & { active: boolean };
 
 /** 渲染 CodexAccountsPage 的界面；业务状态与动作统一由 Controller 提供。 */
 export function CodexAccountsView(props: CodexAccountsViewProps) {
@@ -136,6 +137,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
     updateCodexCliWorkingDir,
     wakeupPresetManagerSignal,
   } = props;
+  const serviceModelScope = useMemo(() => codexServiceModelScope(localAccessCollection), [localAccessCollection]);
   const [sessionUsageRequested, setSessionUsageRequested] = useState(false);
   useEffect(() => {
     if (activeTab !== "sessions") setSessionUsageRequested(false);
@@ -1033,6 +1035,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
           instanceOptions={launchPreviewInstanceOptions}
           onInstanceChange={handleLaunchPreviewInstanceChange}
           mode="apiService"
+          serviceModelScope={serviceModelScope}
           oauthBinding={localAccessLaunchPreviewOAuthBinding}
           onBindOAuth={() => openLocalAccessOAuthBindingModal()}
           onReauthorizeOAuth={
@@ -1055,6 +1058,7 @@ export function CodexAccountsView(props: CodexAccountsViewProps) {
       {activeTab === "instances" && (
         <CodexInstancesContent
           accountsForSelect={sortedAccountsForInstances}
+          serviceModelScope={serviceModelScope}
           resolveLaunchPreviewSummary={buildAccountLaunchPreviewSummary}
           resolveLaunchPreviewActions={buildAccountLaunchPreviewActions}
           localAccessLaunchPreviewSummary={

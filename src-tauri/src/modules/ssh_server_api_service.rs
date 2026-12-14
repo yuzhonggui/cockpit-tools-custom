@@ -2,14 +2,12 @@
 use super::*;
 use crate::modules::codex_local_access::SshApiService;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use tauri::Emitter;
 use tokio::sync::Notify;
 
 const RETRY_INTERVAL: Duration = Duration::from_secs(20);
 static CHANGED: Notify = Notify::const_new();
-static WAIT_FOR_DESKTOP: AtomicBool = AtomicBool::new(false);
 static TUNNELS: LazyLock<Mutex<Tunnels>> = LazyLock::new(Mutex::default);
 
 #[derive(Default)]
@@ -36,10 +34,7 @@ pub(crate) fn close_api_service_tunnels() {
     tunnels.by_server.clear();
 }
 
-pub(crate) fn api_service_activated(wait_for_desktop: bool) {
-    if wait_for_desktop {
-        WAIT_FOR_DESKTOP.store(true, Ordering::Release);
-    }
+pub(crate) fn api_service_activated() {
     CHANGED.notify_one();
 }
 
@@ -60,15 +55,6 @@ pub(super) fn is_bound() -> bool {
         })
 }
 
-fn same_target(saved: &SshServer, current: &SshServer) -> bool {
-    saved.id == current.id
-        && saved.host == current.host
-        && saved.port == current.port
-        && saved.username == current.username
-        && saved.auth == current.auth
-        && saved.codex_home == current.codex_home
-}
-
 fn is_selected(server: &SshServer, selected_ids: &[String]) -> bool {
     server.sync_on_codex_switch && selected_ids.contains(&server.id)
 }
@@ -86,13 +72,14 @@ pub(super) fn server_list_changed(list: &SshServerList) {
     CHANGED.notify_one();
 }
 
-pub(super) struct SyncRoute<'a> {
-    service: &'a SshApiService,
+#[derive(Clone)]
+pub(super) struct SyncRoute {
+    service: SshApiService,
     automatic: bool,
     generation: u64,
 }
 
-impl SyncRoute<'_> {
+impl SyncRoute {
     pub(super) async fn verify(&self, server: &SshServer) -> Result<(), String> {
         let store = load_store()?;
         let still_selected = store.servers.iter().any(|candidate| {
@@ -104,7 +91,7 @@ impl SyncRoute<'_> {
             && codex_local_access::running_api_service_for_ssh()
                 .await
                 .as_ref()
-                == Some(self.service)
+                == Some(&self.service)
             && tunnels().generation == self.generation
         {
             return Ok(());
@@ -200,11 +187,11 @@ pub(super) async fn sync_server(
     server: SshServer,
     service: &SshApiService,
     automatic: bool,
-    wait_for_desktop: bool,
+    restart_for: Option<&str>,
 ) -> SshCodexSyncResult {
     let generation = tunnels().generation;
     let route = SyncRoute {
-        service,
+        service: service.clone(),
         automatic,
         generation,
     };
@@ -212,6 +199,7 @@ pub(super) async fn sync_server(
         Ok(port) => port,
         Err(error) => {
             let status = SshCodexSyncStatus {
+                daemon_receipt: None,
                 account_id: codex_instance::CODEX_API_SERVICE_BIND_ACCOUNT_ID.into(),
                 account_email: "Codex API Service".into(),
                 token_generation: 0,
@@ -228,12 +216,27 @@ pub(super) async fn sync_server(
         }
     };
     let account = service.remote_account(port);
-    let result =
-        sync_account_to_server(server.clone(), &account, wait_for_desktop, Some(&route)).await;
+    let result = sync_account_to_server(
+        server.clone(),
+        &account,
+        automatic,
+        Some(&route),
+        restart_for,
+    )
+    .await;
+    if result
+        .error
+        .as_deref()
+        .is_some_and(|e| e.starts_with("ssh_sync_superseded:"))
+    {
+        return result;
+    }
     let mut tunnels = tunnels();
     if let Some(tunnel) = tunnels.by_server.get_mut(&server.id) {
         if result.verified {
-            tunnel.applied = result.succeeded().then(|| service.clone());
+            // The projection has been verified. Deferred refreshes own their
+            // own retry; never replay an uncertain restart on every heartbeat.
+            tunnel.applied = Some(service.clone());
             tunnel.automatic = automatic;
         } else if tunnel.applied.is_none() {
             tunnels.by_server.remove(&server.id);
@@ -257,7 +260,7 @@ fn publish_result(result: SshCodexSyncResult) {
     }
 }
 
-async fn reconcile(wait_for_desktop: bool) -> bool {
+async fn reconcile() -> bool {
     if !is_bound() {
         close_api_service_tunnels();
         return false;
@@ -273,33 +276,44 @@ async fn reconcile(wait_for_desktop: bool) -> bool {
         .filter(|(_, tunnel)| !tunnel.automatic)
         .map(|(id, _)| id.clone())
         .collect();
-    for server in store.servers {
-        let automatic = is_selected(&server, &store.selected_server_ids);
-        if !automatic && !manual_ids.contains(&server.id) {
-            continue;
-        }
-        let _guard = ACCOUNT_SYNC_LOCK.lock().await;
-        let synced = tunnels()
-            .by_server
-            .get_mut(&server.id)
-            .is_some_and(|tunnel| {
-                same_target(&server, &tunnel.server)
-                    && tunnel.applied.as_ref() == Some(&service)
-                    && tunnel.forward.is_running()
-            });
-        // Activation may launch Desktop after a background pass already wrote the files.
-        if synced && !wait_for_desktop {
-            continue;
-        }
-        publish_result(sync_server(server, &service, automatic, wait_for_desktop).await);
-    }
+    use futures_util::{stream, StreamExt};
+    stream::iter(store.servers)
+        .for_each_concurrent(batch::PARALLEL_HOSTS, |server| {
+            let service = &service;
+            let manual_ids = &manual_ids;
+            let selected_ids = &store.selected_server_ids;
+            async move {
+                let automatic = is_selected(&server, selected_ids);
+                if !automatic && !manual_ids.contains(&server.id) {
+                    return;
+                }
+                let _guard = batch::lock(&server).await;
+                let synced = tunnels()
+                    .by_server
+                    .get_mut(&server.id)
+                    .is_some_and(|tunnel| {
+                        same_target(&server, &tunnel.server)
+                            && tunnel.applied.as_ref() == Some(service)
+                            && tunnel.forward.is_running()
+                    });
+                if synced {
+                    return;
+                }
+                let Ok(latest) = load_store() else { return };
+                let Some(server) = latest.servers.into_iter().find(|s| same_target(s, &server))
+                else {
+                    return;
+                };
+                publish_result(sync_server(server, service, automatic, None).await);
+            }
+        })
+        .await;
     true
 }
 
 pub(crate) async fn run_api_service_sync() {
     while !crate::modules::app_lifecycle::is_shutdown_started() {
-        let wait = WAIT_FOR_DESKTOP.swap(false, Ordering::AcqRel);
-        if reconcile(wait).await {
+        if reconcile().await {
             tokio::select! {
                 _ = CHANGED.notified() => {}
                 _ = tokio::time::sleep(RETRY_INTERVAL) => {}

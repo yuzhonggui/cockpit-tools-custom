@@ -1,3 +1,4 @@
+import { AccountCard } from '../components/platform/AccountAppearance';
 import { ExternalAuthorizationAction } from '../components/authorization/ExternalAuthorizationAction';
 import { useCredentialProviderOAuth } from '../utils/credentialVaultNavigation';
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
@@ -48,11 +49,11 @@ import { usePlatformRuntimeSupport } from '../hooks/usePlatformRuntimeSupport';
 import { useProviderAccountsPage } from '../hooks/useProviderAccountsPage';
 import * as zedService from '../services/zedService';
 import { useZedAccountStore } from '../stores/useZedAccountStore';
+import { getZedPlanPresentation } from '../presentation/providerPlanBadge';
 import {
   getZedAccountDisplayEmail,
   getZedEditPredictionsMetrics,
   getZedPlanBadge,
-  getZedPlanTone,
   hasZedQuotaData,
   type ZedAccount,
 } from '../types/zed';
@@ -742,6 +743,7 @@ export function ZedAccountsPage() {
   const renderGridCards = (items: typeof filteredAccounts, groupKey?: string) =>
     items.map((account) => {
       const emailText = getZedAccountDisplayEmail(account);
+      const plan = getZedPlanPresentation(account);
       const cycleDisplay = resolveCycleDisplay(account);
       const usagePanel = buildUsagePanel(account);
       const accountTags = (account.tags || []).map((tag) => tag.trim()).filter(Boolean);
@@ -755,7 +757,7 @@ export function ZedAccountsPage() {
         : null;
 
       return (
-        <div
+        <AccountCard
           key={groupKey ? `${groupKey}-${account.id}` : account.id}
           className={`ghcp-account-card ${isCurrent ? 'current' : ''} ${isSelected ? 'selected' : ''}`}
         >
@@ -777,8 +779,8 @@ export function ZedAccountsPage() {
                 {t('common.shared.quota.queryFailed', '配额查询失败')}
               </span>
             )}
-            <span className={`tier-badge ${getZedPlanTone(account.plan_raw)}`}>
-              {getZedPlanBadge(account)}
+            <span className={`tier-badge ${plan.className}`} title={plan.label}>
+              {plan.label}
             </span>
           </div>
           <div className="provider-account-proxy-row">
@@ -856,13 +858,14 @@ export function ZedAccountsPage() {
               </button>
             </div>
           </div>
-        </div>
+        </AccountCard>
       );
     });
 
   const renderTableRows = (items: typeof filteredAccounts, groupKey?: string) =>
     items.map((account) => {
       const emailText = getZedAccountDisplayEmail(account);
+      const plan = getZedPlanPresentation(account);
       const cycleDisplay = resolveCycleDisplay(account);
       const usagePanel = buildUsagePanel(account);
       const accountTags = (account.tags || []).map((tag) => tag.trim()).filter(Boolean);
@@ -919,8 +922,8 @@ export function ZedAccountsPage() {
             </div>
           </td>
           <td>
-            <span className={`tier-badge ${getZedPlanTone(account.plan_raw)}`}>
-              {getZedPlanBadge(account)}
+            <span className={`tier-badge ${plan.className}`} title={plan.label}>
+              {plan.label}
             </span>
           </td>
           <td>{renderUsagePanel(usagePanel, { compact: true })}</td>

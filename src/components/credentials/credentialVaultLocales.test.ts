@@ -13,7 +13,7 @@ function flatten(object: object, prefix = ''): Record<string, string> {
 test('the English and Chinese vault translations cover the same labels and parameters', () => {
   const chinese = flatten(zh.credentialVault);
   const english = flatten(en.credentialVault);
-  assert.deepEqual(Object.keys(english).filter((key) => !/_(one|other)$/.test(key)).sort(), Object.keys(chinese).sort());
+  assert.deepEqual(Object.keys(english).sort(), Object.keys(chinese).sort());
   const placeholders = (text: string) => (text.match(/{{\w+}}/g) ?? []).sort();
   for (const key of Object.keys(chinese)) assert.deepEqual(placeholders(english[key]), placeholders(chinese[key]), key);
   assert.equal(zh.codex.credentials.tab, '凭据库');

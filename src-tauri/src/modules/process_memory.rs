@@ -1,75 +1,11 @@
 //! Windows memory pressure and working-set management for the host and its main WebView.
 
-#[cfg(target_os = "windows")]
-struct VisibilityQueue {
-    last: Option<bool>,
-    pending: std::collections::VecDeque<bool>,
-}
-
-#[cfg(target_os = "windows")]
-impl VisibilityQueue {
-    const fn new() -> Self {
-        Self {
-            last: Some(true),
-            pending: std::collections::VecDeque::new(),
-        }
-    }
-
-    // Only the first transition schedules a drain. Later transitions share
-    // that task, so runtime scheduling cannot reverse hide/restore events.
-    fn enqueue(&mut self, visible: bool) -> bool {
-        if self.last == Some(visible) {
-            return false;
-        }
-        self.last = Some(visible);
-        self.pending.push_back(visible);
-        self.pending.len() == 1
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn queue_main_visibility<R: tauri::Runtime>(app: tauri::AppHandle<R>, visible: bool) {
-    use tauri::{Emitter, EventTarget};
-
-    static QUEUE: std::sync::Mutex<VisibilityQueue> = std::sync::Mutex::new(VisibilityQueue::new());
-    if !QUEUE.lock().unwrap().enqueue(visible) {
-        return;
-    }
-
-    // Posting from a worker forces a new UI turn after Wry drops its lock.
-    // Never hold the queue lock across a Tauri call.
-    tauri::async_runtime::spawn(async move {
-        let emitter = app.clone();
-        if let Err(error) = app.run_on_main_thread(move || {
-            let events = std::mem::take(&mut QUEUE.lock().unwrap().pending);
-            for visible in events {
-                if let Err(error) = emitter.emit_to(
-                    EventTarget::webview_window("main"),
-                    "main-window-content-visibility",
-                    visible,
-                ) {
-                    super::logger::log_warn(&format!(
-                        "[Memory] Failed to emit main window visibility ({visible}): {error}"
-                    ));
-                }
-            }
-        }) {
-            let mut queue = QUEUE.lock().unwrap();
-            queue.pending.clear();
-            queue.last = None;
-            drop(queue);
-            super::logger::log_warn(&format!(
-                "[Memory] Failed to schedule main window visibility: {error}"
-            ));
-        }
-    });
-}
-
 /// Lower the WebView2 memory target while the window is hidden or minimized.
 /// The controller remains active for frontend timers that refresh account quotas.
 #[cfg(target_os = "windows")]
 pub(crate) fn sync_main_webview_memory_target<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    use tauri::Manager;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::{Emitter, EventTarget, Manager};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -80,47 +16,59 @@ pub(crate) fn sync_main_webview_memory_target<R: tauri::Runtime>(app: &tauri::Ap
     };
     use windows_core::Interface;
 
+    static LAST_VISIBLE: AtomicBool = AtomicBool::new(true);
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let Ok(handle) = window.hwnd() else {
-        return;
-    };
-    let handle = handle.0 as isize;
-    let app = app.clone();
-    let _ = window.with_webview(move |webview| {
+    // Wry holds its window ID lock while running with_webview on the UI thread.
+    // A subscribed JS listener makes emit_to evaluate a script and take that
+    // same lock. Publish visibility before entering the controller callback.
+    let _ = app.run_on_main_thread(move || {
         // Query the native window on the WebView thread. A queued resize can be
         // processed after the user has already restored or hidden the window.
-        let hwnd = HWND(handle as _);
+        let Ok(handle) = window.hwnd() else { return };
+        let hwnd = HWND(handle.0);
         // SAFETY: hwnd is the native handle of the main window on this UI thread.
         let visible = unsafe { !IsIconic(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() };
-        queue_main_visibility(app, visible);
-        // SAFETY: Wry provides the live controller on its owning UI thread.
-        unsafe {
-            let (target, label) = if visible {
-                (COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, "normal")
-            } else {
-                (COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, "low")
-            };
-            let Ok(webview) = webview.controller().CoreWebView2() else {
-                return;
-            };
-            // Older installed WebView2 runtimes may not expose this interface.
-            let Ok(webview) = webview.cast::<ICoreWebView2_19>() else {
-                return;
-            };
-            let mut current = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL;
-            if webview.MemoryUsageTargetLevel(&mut current).is_ok() && current != target {
-                match webview.SetMemoryUsageTargetLevel(target) {
-                    Ok(()) => super::logger::log_info(&format!(
-                        "[Memory] Main WebView2 memory target: {label}"
-                    )),
-                    Err(error) => super::logger::log_warn(&format!(
-                        "[Memory] Failed to set the main WebView2 memory target: {error}"
-                    )),
+        if visible != LAST_VISIBLE.load(Ordering::Relaxed)
+            && window
+                .emit_to(
+                    EventTarget::webview_window("main"),
+                    "main-window-content-visibility",
+                    visible,
+                )
+                .is_ok()
+        {
+            LAST_VISIBLE.store(visible, Ordering::Relaxed);
+        }
+        let _ = window.with_webview(move |webview| {
+            // SAFETY: Wry provides the live controller on its owning UI thread.
+            unsafe {
+                let (target, label) = if visible {
+                    (COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, "normal")
+                } else {
+                    (COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, "low")
+                };
+                let Ok(webview) = webview.controller().CoreWebView2() else {
+                    return;
+                };
+                // Older installed WebView2 runtimes may not expose this interface.
+                let Ok(webview) = webview.cast::<ICoreWebView2_19>() else {
+                    return;
+                };
+                let mut current = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL;
+                if webview.MemoryUsageTargetLevel(&mut current).is_ok() && current != target {
+                    match webview.SetMemoryUsageTargetLevel(target) {
+                        Ok(()) => super::logger::log_info(&format!(
+                            "[Memory] Main WebView2 memory target: {label}"
+                        )),
+                        Err(error) => super::logger::log_warn(&format!(
+                            "[Memory] Failed to set the main WebView2 memory target: {error}"
+                        )),
+                    }
                 }
             }
-        }
+        });
     });
 }
 
@@ -216,37 +164,83 @@ fn windows_trim_working_set() {
 mod tests {
     use super::trim_idle_process_memory;
 
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn visibility_ignores_initial_and_repeated_states() {
-        let mut queue = super::VisibilityQueue::new();
-        assert!(!queue.enqueue(true));
-        assert!(queue.enqueue(false));
-        assert!(!queue.enqueue(false));
-        assert_eq!(queue.pending.pop_front(), Some(false));
-        assert!(!queue.enqueue(false));
-        assert!(queue.enqueue(true));
-        assert_eq!(queue.pending.pop_front(), Some(true));
-        assert!(queue.pending.is_empty());
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn rapid_visibility_changes_share_one_ordered_drain() {
-        let mut queue = super::VisibilityQueue::new();
-        assert!(queue.enqueue(false));
-        for visible in [true, false, false, true] {
-            assert!(!queue.enqueue(visible));
-        }
-        let batch = std::mem::take(&mut queue.pending);
-        assert_eq!(batch, [false, true, false, true]);
-        assert!(!queue.enqueue(true));
-        assert!(queue.enqueue(false));
-    }
-
     #[test]
     fn trim_idle_process_memory_does_not_panic() {
         trim_idle_process_memory();
+    }
+
+    // The dispatcher lock belongs to Wry. A mock Rust event listener cannot
+    // reproduce the synchronous script evaluation that caused the tray freeze.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "opens an isolated WebView2 window on an interactive Windows desktop"]
+    fn webview_listener_receives_hide_and_restore_without_deadlock() {
+        use std::{sync::mpsc, time::Duration};
+        use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+        let (tx, rx) = mpsc::channel();
+        let ui = std::thread::spawn(move || {
+            let data = tempfile::tempdir().unwrap();
+            let webview_dir = data.path().join("webview");
+            let mut context = crate::create_app_context();
+            context.config_mut().app.windows.clear();
+            context.config_mut().build.dev_url = None;
+            let app = tauri::Builder::default()
+                .any_thread()
+                .setup(move |app| {
+                    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                        .data_directory(webview_dir)
+                        .inner_size(320., 160.)
+                        .on_web_resource_request(|_, response| {
+                            *response.status_mut() = tauri::http::StatusCode::OK;
+                            response.headers_mut().insert("content-type", "text/html".parse().unwrap());
+                            *response.body_mut() = std::borrow::Cow::Borrowed(b"<!doctype html><title>Visibility test</title>");
+                        })
+                        .initialization_script(r#"
+                          window.addEventListener('DOMContentLoaded', async () => {
+                            const api = window.__TAURI_INTERNALS__;
+                            await api.invoke('plugin:event|listen', {
+                              event: 'main-window-content-visibility',
+                              target: {kind: 'WebviewWindow', label: 'main'},
+                              handler: api.transformCallback(e => api.invoke(e.payload ? 'shown' : 'hidden'))
+                            });
+                            await api.invoke('begin');
+                          }, {once: true});
+                        "#)
+                        .build()?;
+                    Ok(())
+                })
+                .invoke_handler(move |invoke| {
+                    let window = invoke.message.webview();
+                    let app = window.app_handle();
+                    match invoke.message.command() {
+                        "begin" => {
+                            let main = app.get_webview_window("main").unwrap();
+                            app.run_on_main_thread(move || {
+                                main.hide().unwrap();
+                                super::sync_main_webview_memory_target(main.app_handle());
+                                main.show().unwrap();
+                                super::sync_main_webview_memory_target(main.app_handle());
+                            }).unwrap();
+                        }
+                        "hidden" => tx.send(false).unwrap(),
+                        "shown" => {
+                            tx.send(true).unwrap();
+                            app.exit(0);
+                        }
+                        _ => return false,
+                    }
+                    invoke.resolver.resolve(());
+                    true
+                })
+                .build(context)
+                .unwrap();
+            app.run_return(|_, _| {})
+        });
+        for expected in [false, true] {
+            assert_eq!(rx.recv_timeout(Duration::from_secs(15)), Ok(expected));
+        }
+        assert_eq!(ui.join().unwrap(), 0);
     }
 
     #[cfg(target_os = "windows")]
