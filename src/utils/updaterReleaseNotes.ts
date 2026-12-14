@@ -1,7 +1,12 @@
 const ZH_SECTION_HEADER = '## 更新日志（中文）';
 const EN_SECTION_HEADER = '## Changelog (English)';
-const GITHUB_RELEASE_TAG_BASE_URL =
-  'https://github.com/jlcodes99/cockpit-tools/releases/tag/v';
+const DEFAULT_REPO = 'jlcodes99/cockpit-tools';
+
+function updaterRepo(value?: string): string {
+  const repo = value?.trim() ?? '';
+  const valid = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}\/(?!\.{1,2}$)[a-z\d._-]{1,100}$/i;
+  return valid.test(repo) ? repo : DEFAULT_REPO;
+}
 const RELEASE_HIGHLIGHTS: Record<string, { zh: string; en: string }> = {
   '1.3.1': {
     zh: `### 重要更新
@@ -122,6 +127,7 @@ function getStringFromRawJson(raw: Record<string, unknown>, key: string): string
 export function resolveUpdaterDownloadUrl(
   version: string,
   rawJson?: Record<string, unknown>,
+  repository: string | undefined = import.meta.env?.VITE_COCKPIT_UPDATER_REPO,
 ): string {
   const raw = rawJson ?? {};
   const preferredKeys = ['html_url', 'download_url', 'url', 'details_url'];
@@ -132,9 +138,12 @@ export function resolveUpdaterDownloadUrl(
     }
   }
 
+  const repo = updaterRepo(repository);
+  const releases = `https://github.com/${repo}/releases`;
   const safeVersion = version.trim();
-  if (!safeVersion) {
-    return 'https://github.com/jlcodes99/cockpit-tools/releases/latest';
+  // Custom tags contain a run number that cannot be inferred from the app version.
+  if (!safeVersion || repo !== DEFAULT_REPO) {
+    return `${releases}/latest`;
   }
-  return `${GITHUB_RELEASE_TAG_BASE_URL}${encodeURIComponent(safeVersion)}`;
+  return `${releases}/tag/v${encodeURIComponent(safeVersion)}`;
 }

@@ -2,6 +2,13 @@ name: Windows Custom Release Build
 
 on:
   workflow_call:
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      TAURI_SIGNING_PUBLIC_KEY:
+        required: false
     inputs:
       upstream_tag:
         type: string
@@ -60,15 +67,44 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml --lib relogin_queue
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path src-tauri/Cargo.toml --lib relogin_driver_codex
-      - run: npm run tauri -- build --bundles nsis --config .github/tauri-windows-custom.conf.json
+      - name: Build Windows NSIS with repository updater settings
+        env:
+          VITE_COCKPIT_UPDATER_REPO: ${{ github.repository }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY || secrets.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          $signed = ![string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY) -and ![string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PUBLIC_KEY)
+          $config = Join-Path $env:RUNNER_TEMP 'tauri.windows-custom.conf.json'
+          # Never inherit the upstream update feed, even for unsigned builds.
+          $updater = @{ endpoints = @() }
+          if ($signed) {
+            $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download"
+            $updater.pubkey = $env:TAURI_SIGNING_PUBLIC_KEY.Trim()
+            $updater.endpoints = @("$base/latest-{{target}}.json", "$base/latest.json")
+            $status = '已启用软件内自动更新，安装包附带 Tauri 更新签名。'
+          } else {
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY,Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+            $status = '尚未配置签名密钥，暂未启用软件内自动更新。'
+          }
+          $settings = @{ bundle = @{ createUpdaterArtifacts = $signed }; plugins = @{ updater = $updater } }
+          [IO.File]::WriteAllText($config, ($settings | ConvertTo-Json -Depth 6))
+          "SIGNED=$signed" >> $env:GITHUB_ENV
+          "UPDATER_STATUS=$status" >> $env:GITHUB_ENV
+          $status >> $env:GITHUB_STEP_SUMMARY
+          npm run tauri -- build --bundles nsis --config "$config"
       - name: Collect installer and portable files
+        env:
+          UPSTREAM: ${{ inputs.upstream_tag }}
         run: |
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
           $release = 'target/release'
           $portable = Join-Path $env:RUNNER_TEMP 'portable'
           New-Item -ItemType Directory -Path release-dist,$portable | Out-Null
           $setup = "Cockpit Tools_${version}_x64-setup.exe"
-          Copy-Item -LiteralPath "$release/bundle/nsis/$setup" -Destination release-dist
+          # Stage stable GitHub asset names before computing download URLs.
+          $asset = $setup.Replace(' ', '.')
+          Copy-Item -LiteralPath "$release/bundle/nsis/$setup" -Destination "release-dist/$asset"
           Copy-Item "$release/cockpit-tools.exe" $portable
           foreach ($cli in 'cockpit-cli-bundled.exe','cockpit-cli.exe') {
             if (Test-Path "$release/$cli") {
@@ -85,7 +121,43 @@ jobs:
             Copy-Item -LiteralPath "src-tauri/$($entry.Name)" -Destination $dest -Recurse
           }
           Compress-Archive -Path "$portable/*" -DestinationPath "release-dist/Cockpit-Tools-$version-custom-windows-x64-portable.zip"
-          "VERSION=$version" >> $env:GITHUB_ENV
+          $upstream = $env:UPSTREAM
+          if (!$upstream) { $upstream = (Get-Content -Raw .github/custom-upstream-version.txt).Trim() }
+          $sha = git rev-parse HEAD
+          $tag = "v$version-custom.$env:GITHUB_RUN_NUMBER"
+          # Reusable and standalone runs have independent run counters.
+          if ($env:UPSTREAM) { $tag += ".$env:GITHUB_RUN_ID" }
+          if ([int]$env:GITHUB_RUN_ATTEMPT -gt 1) { $tag += ".$env:GITHUB_RUN_ATTEMPT" }
+          $notes = @"
+          同步官方 jlcodes99/cockpit-tools $upstream，构建提交 $sha。
+
+          内置凭据库、掉线队列、重登悬浮助手和注销后重新授权功能。登录需要手动确认。
+          Windows x64 用户可运行 NSIS 安装包，或解压便携包后启动 cockpit-tools.exe。
+          便携包不含个人账号数据。$env:UPDATER_STATUS
+          "@
+          [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'release-notes.md'), $notes)
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "RELEASE_SHA=$sha" >> $env:GITHUB_ENV
+          if ($env:SIGNED -eq 'True') {
+            Copy-Item -LiteralPath "$release/bundle/nsis/$setup.sig" -Destination "release-dist/$asset.sig"
+            $signature = (Get-Content -LiteralPath "release-dist/$asset.sig" -Raw).Trim()
+            if (!$signature) { throw 'Missing NSIS updater signature' }
+            $base = "https://github.com/$env:GITHUB_REPOSITORY/releases"
+            $platform = @{
+              url = "$base/download/$tag/$([Uri]::EscapeDataString($asset))"
+              signature = $signature
+            }
+            $manifest = @{
+              version = $version
+              notes = $notes
+              pub_date = [DateTime]::UtcNow.ToString('o')
+              html_url = "$base/tag/$tag"
+              platforms = @{ 'windows-x86_64-nsis' = $platform }
+            }
+            [IO.File]::WriteAllText("$PWD/release-dist/latest-windows-x86_64-nsis.json", ($manifest | ConvertTo-Json -Depth 6))
+            $manifest.platforms['windows-x86_64'] = $platform
+            [IO.File]::WriteAllText("$PWD/release-dist/latest.json", ($manifest | ConvertTo-Json -Depth 6))
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: cockpit-tools-windows-x64
@@ -96,21 +168,7 @@ jobs:
         if: inputs.build_sha != '' || github.event_name != 'workflow_dispatch' || inputs.publish_release
         env:
           GH_TOKEN: ${{ github.token }}
-          UPSTREAM: ${{ inputs.upstream_tag }}
         run: |
-          $upstream = $env:UPSTREAM
-          if (!$upstream) { $upstream = (Get-Content -Raw .github/custom-upstream-version.txt).Trim() }
-          $sha = git rev-parse HEAD
-          $tag = "v$env:VERSION-custom.$env:GITHUB_RUN_NUMBER"
-          # Reusable and standalone runs have independent run counters.
-          if ($env:UPSTREAM) { $tag += ".$env:GITHUB_RUN_ID" }
-          if ([int]$env:GITHUB_RUN_ATTEMPT -gt 1) { $tag += ".$env:GITHUB_RUN_ATTEMPT" }
-          $notes = @"
-          同步官方 jlcodes99/cockpit-tools $upstream，构建提交 $sha。
-
-          内置凭据库、掉线队列、重登悬浮助手和注销后重新授权功能。登录需要手动确认。
-          Windows x64 用户可运行 NSIS 安装包，或解压便携包后启动 cockpit-tools.exe。
-          便携包不含个人账号数据。本版本未签名，未生成自动更新签名文件。
-          "@
+          $tag = $env:RELEASE_TAG
           $files = (Get-ChildItem release-dist -File).FullName
-          gh release create $tag @files --target $sha --title "Cockpit Tools $tag · Windows x64" --notes $notes
+          gh release create $tag @files --target $env:RELEASE_SHA --title "Cockpit Tools $tag · Windows x64" --notes-file "$env:RUNNER_TEMP/release-notes.md" --latest
