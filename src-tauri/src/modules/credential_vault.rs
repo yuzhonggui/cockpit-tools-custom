@@ -107,6 +107,14 @@ pub(super) struct PendingTokens {
     pub saved_account_id: Option<String>,
 }
 
+/// 仅用于本次重登窗口内的自动填充，不参与序列化。
+#[derive(Clone, Default)]
+pub(super) struct ReloginSecrets {
+    pub email: String,
+    pub password: Option<String>,
+    pub totp_secret: Option<String>,
+}
+
 #[derive(Clone)]
 pub(super) struct PendingWriteback {
     pub id: String,
@@ -432,6 +440,16 @@ impl Vault {
     pub(crate) fn get_totp_code(&self, id: &str) -> Result<TotpCodePreview, String> {
         let secret = self.totp_secret(id)?;
         generate_totp_code(&secret, timestamp())
+    }
+
+    /// 取出一组仅供驱动进程内自动填充使用的重登凭据；不写日志、不落盘。
+    pub(crate) fn relogin_secrets(&self, id: &str) -> Result<ReloginSecrets, String> {
+        let (email, payload) = self.stored_secrets(id)?;
+        Ok(ReloginSecrets {
+            email,
+            password: payload.password,
+            totp_secret: payload.totp_secret,
+        })
     }
 
     pub(crate) fn copy_secret(&self, id: &str, field: &str) -> Result<String, String> {

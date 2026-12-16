@@ -72,8 +72,9 @@ function ActiveBar({ item }: { item: ReloginQueueItem }) {
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const waitingLogout = item.status === 'waiting_logout_all';
+  const waitingManual = item.status === 'waiting_manual';
 
-  async function act(field: Field | 'cancel' | 'confirm') {
+  async function act(field: Field | 'cancel' | 'confirm' | 'resume') {
     if (busy.current) return;
     busy.current = true;
     window.clearTimeout(timer.current);
@@ -82,6 +83,10 @@ function ActiveBar({ item }: { item: ReloginQueueItem }) {
     try {
       if (field === 'confirm') {
         await vault.confirmLogoutComplete();
+        return;
+      }
+      if (field === 'resume') {
+        await vault.resumeManual();
         return;
       }
       if (field === 'cancel') {
@@ -126,6 +131,9 @@ function ActiveBar({ item }: { item: ReloginQueueItem }) {
     </button>}
     {waitingLogout && <button className="rh-continue" onClick={() => void act('confirm')}>
       {t('reloginHelper.confirmLogout')}
+    </button>}
+    {waitingManual && <button className="rh-continue" onClick={() => void act('resume')}>
+      {t('reloginHelper.resume')}
     </button>}
     <button className="rh-cancel" title={t('reloginHelper.cancel')} aria-label={t('reloginHelper.cancel')}
       onClick={() => void act('cancel')}><X size={17} /></button>

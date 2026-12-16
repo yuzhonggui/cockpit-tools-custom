@@ -407,6 +407,30 @@ impl QueueState {
         }
     }
 
+    fn auto_processing(&mut self, id: &str, hint: &str, clock: i64) {
+        if self.active.as_ref().is_some_and(|active| active.id == id) {
+            if let Some(entry) = self.queue.iter_mut().find(|entry| entry.item.id == id) {
+                if entry.item.status == Running {
+                    entry.item.updated_at = clock;
+                    entry.item.manual_hint = Some(hint.into());
+                }
+            }
+        }
+    }
+
+    /// 人工在窗口完成处理后，把等待人工的重登项恢复为自动运行状态，
+    /// 自动填充脚本会继续处理后续页面。
+    fn resume_manual(&mut self, id: &str, clock: i64) {
+        if self.active.as_ref().is_some_and(|active| active.id == id) {
+            if let Some(entry) = self.queue.iter_mut().find(|entry| entry.item.id == id) {
+                if entry.item.status == WaitingManual {
+                    entry.item.set_status(Running, clock);
+                    entry.item.manual_hint = None;
+                }
+            }
+        }
+    }
+
     fn finish(&mut self, id: &str, outcome: relogin_driver_codex::DriverResult, clock: i64) {
         if self.active.take_if(|active| active.id == id).is_none() {
             return;
@@ -842,6 +866,36 @@ pub(crate) fn confirm_logout_complete(app: &AppHandle) -> Result<ReloginDaemonSn
 
 pub(super) fn waiting_manual(app: &AppHandle, id: &str, hint: &str) {
     state().wait_manual(id, hint, now());
+    emit_state(app);
+}
+
+/// Used by unattended automation when the active item needs a human: marks the
+/// currently running Codex item as WaitingManual with the given hint.
+pub(super) fn waiting_manual_any(app: &AppHandle, hint: &str) {
+    {
+        let mut queue = state();
+        let active_id = queue.active.as_ref().map(|active| active.id.clone());
+        if let Some(id) = active_id {
+            queue.wait_manual(&id, hint, now());
+        }
+    }
+    emit_state(app);
+}
+
+pub(super) fn auto_processing(app: &AppHandle, id: &str, hint: &str) {
+    state().auto_processing(id, hint, now());
+    emit_state(app);
+}
+
+/// 人工处理完成后恢复自动流程（窗口内仍保留脚本，可继续操作后续页面）。
+pub(super) fn resume_manual_any(app: &AppHandle) {
+    {
+        let mut queue = state();
+        let active_id = queue.active.as_ref().map(|active| active.id.clone());
+        if let Some(id) = active_id {
+            queue.resume_manual(&id, now());
+        }
+    }
     emit_state(app);
 }
 

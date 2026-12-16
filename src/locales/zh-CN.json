@@ -9849,6 +9849,7 @@
     "security": "① 安全设置",
     "authorize": "② 重新授权",
     "confirmLogout": "已注销 → 去重登",
+    "resume": "继续自动登录",
     "email": "邮箱",
     "password": "密码",
     "code": "复制动态码",

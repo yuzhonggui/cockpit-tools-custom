@@ -11364,6 +11364,7 @@
     "security": "$t(reloginHelper.security, {\"lng\":\"en\"})",
     "authorize": "$t(reloginHelper.authorize, {\"lng\":\"en\"})",
     "confirmLogout": "$t(reloginHelper.confirmLogout, {\"lng\":\"en\"})",
+    "resume": "Reprendre la connexion auto",
     "email": "$t(reloginHelper.email, {\"lng\":\"en\"})",
     "password": "$t(reloginHelper.password, {\"lng\":\"en\"})",
     "code": "$t(reloginHelper.code, {\"lng\":\"en\"})",

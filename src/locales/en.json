@@ -182,6 +182,7 @@
     "security": "① Security",
     "authorize": "② Reauthorize",
     "confirmLogout": "Signed out → Sign in",
+    "resume": "Resume auto sign-in",
     "email": "Email",
     "password": "Password",
     "code": "Copy 2FA code",

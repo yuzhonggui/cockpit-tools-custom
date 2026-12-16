@@ -1037,6 +1037,8 @@ pub fn run() {
             commands::credential_vault::relogin_queue_focus_window,
             commands::credential_vault::relogin_queue_cancel_active,
             commands::credential_vault::relogin_queue_flush_writebacks,
+            commands::credential_vault::codex_relogin_auto_event,
+            commands::credential_vault::codex_relogin_resume_manual,
             commands::system::load_apikey_fun_vault,
             commands::system::write_apikey_fun_vault,
             commands::system::schedule_apikey_fun_recovery_checkpoint,

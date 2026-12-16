@@ -153,6 +153,8 @@ lazy_static::lazy_static! {
     static ref OAUTH_STATE: Arc<Mutex<Option<OAuthState>>> = Arc::new(Mutex::new(None));
     static ref OAUTH_PROXY: Mutex<Option<PendingOAuthProxy>> = Mutex::new(None);
     static ref COMPLETE_ATTEMPT_SEQ: AtomicU64 = AtomicU64::new(0);
+    static ref SESSION_DATA_DIRS: Mutex<HashMap<String, std::path::PathBuf>> =
+        Mutex::new(HashMap::new());
     static ref OFFICIAL_CLIENT_STABLE_ID: Mutex<Option<String>> = Mutex::new(None);
 }
 static OAUTH_START_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -983,18 +985,30 @@ fn build_session_window(
         window.destroy().map_err(|_| "OAuth window reset failed")?;
     }
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(authorize));
-    #[cfg(windows)]
+    // Every relogin/proxy session gets its own freshly created state directory,
+    // so cookies, cache, storage and WebView2 profile state never leak between
+    // successive sign-ins (fingerprint isolation). Destroyed after use below.
     if browser_proxy.is_some() || relogin_owned {
-        // A separate WebView2 data directory isolates the session and its proxy.
-        let cache_folder = if relogin_owned && browser_proxy.is_none() {
-            "credential-relogin-webview"
-        } else {
-            "oauth-proxy-webview"
-        };
-        let mut isolated = app.path().app_cache_dir().map_err(|_| "PROXY_OAUTH_UNAVAILABLE")?
-            .join(cache_folder);
-        if browser_proxy.is_some() {
-            isolated = isolated.join(login_id);
+        if let Some(previous) = SESSION_DATA_DIRS
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(login_id))
+        {
+            let _ = fs::remove_dir_all(previous);
+        }
+        let isolated = app
+            .path()
+            .app_cache_dir()
+            .map_err(|_| "PROXY_OAUTH_UNAVAILABLE")?
+            .join(if relogin_owned && browser_proxy.is_none() {
+                "credential-relogin-session"
+            } else {
+                "oauth-proxy-webview"
+            })
+            .join(format!("{login_id}-{}", Uuid::new_v4()));
+        fs::create_dir_all(&isolated).map_err(|_| "PROXY_OAUTH_UNAVAILABLE")?;
+        if let Ok(mut map) = SESSION_DATA_DIRS.lock() {
+            map.insert(login_id.to_string(), isolated.clone());
         }
         builder = builder.data_directory(isolated);
     }
@@ -1007,11 +1021,15 @@ fn build_session_window(
             tauri::webview::NewWindowResponse::Deny
         });
     }
+    let has_proxy = browser_proxy.is_some();
     if let Some(proxy) = browser_proxy {
         builder = builder.proxy_url(proxy);
     }
-    builder
+    // Relogin windows start hidden and are shown only when human action is needed.
+    let window = builder
         .title(title)
+        .visible(!relogin_owned)
+        .focused(!relogin_owned)
         .inner_size(920.0, 720.0)
         .min_inner_size(640.0, 560.0)
         .center()
@@ -1040,6 +1058,36 @@ fn build_session_window(
         })
         .build()
         .map_err(|error| format!("创建 Codex OAuth 无痕窗口失败: {}", error))?;
+
+    #[cfg(windows)]
+    if has_proxy || relogin_owned {
+        // Destroying the window releases the WebView2 environment; then remove
+        // the one-time profile directory on a background task (best effort).
+        let cleanup_id = login_id.to_string();
+        let _ = window.on_window_event(move |event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::Destroyed | tauri::WindowEvent::CloseRequested { .. }
+            ) {
+                let path = SESSION_DATA_DIRS
+                    .lock()
+                    .ok()
+                    .and_then(|mut map| map.remove(&cleanup_id));
+                if let Some(path) = path {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        // WebView2 may still hold file handles briefly after destroy.
+                        for _ in 0..25 {
+                            if fs::remove_dir_all(&path).is_ok() || !path.exists() {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(400));
+                        }
+                        logger::log_warn("Codex OAuth 临时会话目录清理超时");
+                    });
+                }
+            }
+        });
+    }
 
     Ok(())
 }
@@ -2093,6 +2141,51 @@ const OAUTH_SESSION_MISSING: &str =
 
 pub async fn complete_oauth_login(login_id: &str) -> Result<CodexOAuthCompletion, String> {
     complete_browser_oauth(login_id, false).await
+}
+
+/// Revoke the OAuth refresh token (fallback: access token) of an account that is
+/// being logged out before re-authorization. Returns true when the server
+/// acknowledged the revocation. Mirrors Codex `logout_with_revoke`.
+pub(crate) async fn revoke_account_oauth_tokens(account_id: Option<&str>) -> Result<bool, String> {
+    let account_id = account_id.map(str::to_owned);
+    let Some(account) = tauri::async_runtime::spawn_blocking(move || {
+        account_id
+            .as_deref()
+            .and_then(crate::modules::codex_account::load_account)
+    })
+    .await
+    .map_err(|_| "读取待注销账号失败")?
+    else {
+        return Ok(false);
+    };
+    if account.is_api_key_auth() || account.is_agent_identity_auth() || account.is_web_session_auth() {
+        return Ok(false);
+    }
+    let tokens = account.tokens;
+    let (token, hint, with_client) = if let Some(refresh) = tokens.refresh_token.filter(|t| !t.is_empty()) {
+        (refresh, "refresh_token", true)
+    } else if !tokens.access_token.is_empty() {
+        (tokens.access_token.clone(), "access_token", false)
+    } else {
+        return Ok(false);
+    };
+    let mut payload = serde_json::json!({ "token": token, "token_type_hint": hint });
+    if with_client {
+        payload["client_id"] = serde_json::Value::String(CLIENT_ID.to_string());
+    }
+    let builder = reqwest::Client::builder()
+        .connect_timeout(TOKEN_REFRESH_TIMEOUT)
+        .timeout(TOKEN_REFRESH_TIMEOUT);
+    let client = crate::utils::http::apply_platform_proxy(builder, "codex")?
+        .build()
+        .map_err(|_| "PROXY_OAUTH_UNAVAILABLE")?;
+    let response = client
+        .post("https://auth.openai.com/oauth/revoke")
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|_| "撤销旧 OAuth 令牌请求失败")?;
+    Ok(response.status().is_success())
 }
 
 pub(crate) fn relogin_callback_ready(login_id: &str) -> Result<bool, String> {

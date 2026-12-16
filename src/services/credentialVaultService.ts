@@ -44,6 +44,8 @@ export const credentialVaultService = {
     invoke<ReloginDaemonSnapshot>('relogin_queue_cancel_active'),
   flushWritebacks: () =>
     invoke<ReloginDaemonSnapshot>('relogin_queue_flush_writebacks'),
+  resumeManual: () =>
+    invoke<void>('codex_relogin_resume_manual'),
 };
 
 export function subscribeReloginState(onState: (snapshot: ReloginDaemonSnapshot) => void) {

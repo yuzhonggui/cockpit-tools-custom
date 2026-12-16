@@ -7,7 +7,7 @@ use crate::modules::{
         with_vault, CredentialBatchImportResult, CredentialRecordSummary, CredentialUpsertInput,
         MfaSyncResult, TotpCodePreview, Vault,
     },
-    relogin_driver_codex::HELPER_WINDOW_LABEL,
+    relogin_driver_codex::{self, HELPER_WINDOW_LABEL},
     relogin_queue::{self, ReloginDaemonSnapshot},
 };
 
@@ -271,4 +271,30 @@ pub async fn relogin_queue_flush_writebacks(
 ) -> Result<ReloginDaemonSnapshot, String> {
     require_main(&window)?;
     relogin_queue::flush_writebacks(&app).await
+}
+
+/// 登录窗口内的自动填充脚本在遇到需要人工处理的页面时调用本命令。
+#[tauri::command]
+pub async fn codex_relogin_auto_event(
+    window: WebviewWindow,
+    app: AppHandle,
+    kind: String,
+    url: String,
+) -> Result<(), String> {
+    if window.label() != "credential-relogin-codex" {
+        return Err("当前窗口不允许上报重登事件".into());
+    }
+    relogin_driver_codex::record_auto_login_event(&app, &kind, &url);
+    Ok(())
+}
+
+/// 人工接管完成后，恢复窗口内自动填充脚本并让队列回到运行中。
+#[tauri::command]
+pub async fn codex_relogin_resume_manual(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<(), String> {
+    require_relogin_helper_or_main(&window)?;
+    relogin_driver_codex::resume_auto_login(&app);
+    Ok(())
 }
