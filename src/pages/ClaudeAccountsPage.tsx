@@ -1,3 +1,5 @@
+import { guideAdded, guideUsed } from '../components/account-guide/model';
+import { AccountGuide, EmptyGuide } from '../components/account-guide/AccountGuide';
 import { AccountCard } from '../components/platform/AccountAppearance';
 import { refreshClaudeAccounts } from '../utils/accountRefreshBatch';
 import { AccountOverviewToolbar } from '../components/AccountOverviewToolbar';
@@ -641,7 +643,9 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
     set: setAddModalError,
   } = useModalErrorState();
   const { importing, importJsonContent, detachImport } =
-    useClaudeJsonImport(store.fetchAccounts, setAddModalError, setMessage);
+    useClaudeJsonImport(store.fetchAccounts, setAddModalError, setMessage, imported => {
+      guideAdded(activeSubPlatform === 'cli' ? 'claude_cli' : 'claude_manager', imported);
+    });
   const {
     message: deleteError,
     scrollKey: deleteErrorScrollKey,
@@ -771,8 +775,9 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
     [activeSubPlatform],
   );
 
+  const [guideLoaded, setGuideLoaded] = useState(false);
   useEffect(() => {
-    void store.fetchAccounts();
+    void store.fetchAccounts().then(() => setGuideLoaded(true));
     void refreshCurrentAccountId();
   }, [refreshCurrentAccountId, store.fetchAccounts]);
 
@@ -1236,6 +1241,7 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
           name: account.email,
         }),
       });
+      guideAdded('claude_cli', account);
       closeAddModal();
     } catch (error) {
       setAddModalError(String(error).replace(/^Error:\s*/, ''));
@@ -1301,6 +1307,7 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
           name: account.email,
         }),
       });
+      guideAdded('claude_manager', account);
       closeAddModal();
     } catch (error) {
       setAddModalError(String(error).replace(/^Error:\s*/, ''));
@@ -1618,6 +1625,7 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
           },
         ),
       });
+      if (!editingDesktopGatewayAccountId) guideAdded(isDesktopSubPlatform ? 'claude_manager' : 'claude_cli', account);
       closeAddModal();
     } catch (error) {
       setAddModalError(String(error).replace(/^Error:\s*/, ''));
@@ -1631,6 +1639,7 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
     setMessage(null);
     try {
       await store.switchAccount(account.id);
+      guideUsed('claude_manager', account.id);
       setCurrentAccountId(account.id);
       const displayName = maskAccountText(getClaudeAccountDisplayEmail(account));
       setMessage({
@@ -1881,6 +1890,7 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
       );
       await store.fetchAccounts();
       await claudeInstanceStore.refreshInstances();
+      guideUsed('claude_cli', prepared.accountId);
       setCurrentAccountId(prepared.accountId);
       setCliLaunchModal((prev) =>
         prev
@@ -2202,7 +2212,7 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
         {variant === 'card' && editActions}
         <button
           className={`${buttonClass} ${!isCurrent ? 'success' : ''}`}
-          onClick={() => void (isCliSubPlatform ? handleLaunchClaudeCli(account) : handleSwitch(account))}
+          data-guide-use={account.id} onClick={() => void (isCliSubPlatform ? handleLaunchClaudeCli(account) : handleSwitch(account))}
           disabled={
             isCliSubPlatform
               ? Boolean(cliLaunchingAccountId) || isDesktopRuntime
@@ -2589,9 +2599,12 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
               </div>
             </div>
             <div className="toolbar-right">
-              <button className="btn btn-primary icon-only" onClick={openAddModal} title={t('common.shared.addAccount', '添加账号')}>
+              <button data-guide-add className="btn btn-primary icon-only" onClick={openAddModal} title={t('common.shared.addAccount', '添加账号')}>
                 <Plus size={14} />
               </button>
+              <AccountGuide platform={isDesktopSubPlatform ? 'claude_manager' : 'claude_cli'} ready={guideLoaded && !store.loading && !store.error}
+                accounts={currentSubPlatformAccounts} currentId={currentAccountId}
+                open={showAddModal} close={closeAddModal} busy={addModalBusy} />
               <button
                 className="btn btn-secondary icon-only"
                 onClick={() => void handleRefreshAll()}
@@ -2683,6 +2696,7 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
                 <Plus size={16} />
                 {t('common.shared.addAccount', '添加账号')}
               </button>
+              <EmptyGuide platform={isDesktopSubPlatform ? 'claude_manager' : 'claude_cli'} />
             </div>
           ) : filteredAccounts.length === 0 ? (
             <div className="empty-state">
@@ -2924,7 +2938,7 @@ export function ClaudeAccountsPage({ subPlatform = 'desktop' }: ClaudeAccountsPa
                 <X />
               </button>
             </div>
-            {!editingDesktopGatewayAccountId && <div className="modal-tabs">
+            {!editingDesktopGatewayAccountId && <div data-guide-methods className="modal-tabs">
               {isDesktopSubPlatform ? (
                 <>
                   <button

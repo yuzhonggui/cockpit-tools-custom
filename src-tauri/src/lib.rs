@@ -269,6 +269,10 @@ fn finish_main_window_startup(
     if let (Some(main), Some(state)) = (app.get_webview_window("main"), state) {
         modules::main_window_state::restore_saved_placement(&main, state);
     }
+    #[cfg(windows)]
+    if let Some(main) = app.get_webview_window("main") {
+        modules::floating_card_window::watch_main_webview(&main);
+    }
     apply_startup_minimized(app);
 }
 
@@ -907,6 +911,7 @@ pub fn run() {
             commands::account::sync_antigravity_standalone_acp,
             commands::account::cli_launch::switch_antigravity_cli,
             commands::account::cli_launch::launch_antigravity_cli,
+            commands::account::cli_launch::launch_isolated_antigravity_cli,
             commands::account::cli_launch::antigravity_cli_launch_command,
             commands::account::load_antigravity_switch_history,
             commands::account::clear_antigravity_switch_history,

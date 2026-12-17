@@ -105,6 +105,22 @@ pub(super) fn build_antigravity_credential_payload(account: &Account) -> Result<
         .map_err(|e| format!("序列化 Antigravity 系统凭据失败: {}", e))
 }
 
+pub(super) const CLI_TOKEN_FILE: &str = "antigravity-oauth-token";
+
+/// Publish only the file-backed CLI credential, with no keychain or backup copy.
+pub(super) fn write_cli_profile_token(
+    profile: &std::path::Path,
+    account: &Account,
+) -> std::io::Result<()> {
+    let mut payload = serde_json::to_value(credential_payload(account))?;
+    payload["id_token_email"] = serde_json::json!(account.email);
+    let mut file = tempfile::NamedTempFile::new_in(profile)?;
+    serde_json::to_writer(&mut file, &payload)?;
+    file.persist(profile.join(CLI_TOKEN_FILE))
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+
 pub fn write_antigravity_system_credential(account: &Account) -> Result<(), String> {
     write_antigravity_credentials(account, CliSync::Skip)
 }
@@ -791,6 +807,39 @@ mod instance_credential_tests {
                 || panic!("unexpected sync"),
             )
             .is_err());
+        }
+    }
+
+    #[test]
+    fn desktop_switch_preserves_project_and_conversation_files() {
+        let root = tempfile::tempdir().unwrap();
+        let account = account_with_id_token(None);
+        let files = ["antigravity/conversations/thread.pb", "antigravity/brain/thread/task.md",
+            "antigravity/projects.json"];
+        for path in files {
+            let file = root.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, path).unwrap();
+        }
+        for unified in [false, true] {
+            if unified {
+                std::fs::write(root.path().join("antigravity-unified-session"), "").unwrap();
+            }
+            let slot = std::cell::RefCell::new(r#"{"token":{"refresh_token":"old"}}"#.to_owned());
+            switch_windows_desktop(
+                root.path(),
+                &account,
+                || Ok(Some(slot.borrow().clone())),
+                |value| {
+                    slot.replace(value.to_owned());
+                    Ok(())
+                },
+                || sync_windows_desktop_stores(root.path(), &account, |_| Ok(())),
+            )
+            .unwrap();
+            for path in files {
+                assert_eq!(std::fs::read_to_string(root.path().join(path)).unwrap(), path);
+            }
         }
     }
 
