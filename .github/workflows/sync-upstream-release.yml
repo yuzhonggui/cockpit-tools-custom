@@ -82,6 +82,7 @@ jobs:
           workflows=$(git diff --cached --name-only HEAD -- .github/workflows/)
           if [[ -n "$conflicts$workflows" ]]; then
             git merge --abort
+            git remote remove upstream || true
             title="同步上游 $TARGET 需要手动处理"
             body="$RUNNER_TEMP/sync-issue.md"
             {
@@ -105,9 +106,9 @@ jobs:
             number=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" |
               jq -sr --arg title "$title" '[.[][] | select(.pull_request == null and .title == $title)][0].number // empty')
             if [[ -n "$number" ]]; then
-              gh issue edit "$number" --body-file "$body"
+              gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
             else
-              gh issue create --title "$title" --body-file "$body"
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
             fi
             echo updated=false >> "$GITHUB_OUTPUT"
             exit 0
