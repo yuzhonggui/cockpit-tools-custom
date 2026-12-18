@@ -5,11 +5,11 @@ import {
 
   Pencil, Play, Plus, RefreshCw, Search, ShieldCheck, Square, Trash2, X,
 } from 'lucide-react';
-import type { CodexAccount } from '../../types/codex';
+import { isCodexAgentIdentityAccount, isCodexApiKeyAccount, isCodexWebSessionAccount, type CodexAccount } from '../../types/codex';
 import type { CredentialRecordSummary, ReloginDaemonSnapshot, SmsBowerOptions, SmsBowerSettings } from '../../types/credentialVault';
 import { credentialVaultService as service, credentialVaultService, subscribeReloginState } from '../../services/credentialVaultService';
 import { ACCOUNTS_CHANGED_EVENT, type AccountSyncEventPayload } from '../../utils/accountSyncEvents';
-import { getAccountGroups, invalidateCache, type AccountGroup } from '../../services/accountGroupService';
+import { getCodexAccountGroups, invalidateCodexGroupCache, type CodexAccountGroup } from '../../services/codexAccountGroupService';
 import { subscribeTauriEvent } from '../../utils/tauriEventListener';
 import { CredentialAccessDialog, copyCredentialField, useTotpPreview, type CopyField } from './CredentialAccessDialog';
 import { CredentialBatchImportModal } from './CredentialBatchImportModal';
@@ -298,7 +298,7 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
   const [completenessFilter, setCompletenessFilter] = useState('all');
   const [displayMode, setDisplayMode] = useState<'flat' | 'grouped'>('flat');
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
-  const [accountGroups, setAccountGroups] = useState<AccountGroup[]>([]);
+  const [accountGroups, setAccountGroups] = useState<CodexAccountGroup[]>([]);
   const [exportRequest, setExportRequest] = useState<{ ids: string[]; scope: 'selected' | 'filtered' | 'single' } | null>(null);
   const [checkBusy, setCheckBusy] = useState(false);
   const [groupBusy, setGroupBusy] = useState(false);
@@ -338,9 +338,12 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
   }, []);
 
   const refreshGroups = useCallback(async () => {
-    try { setAccountGroups(await getAccountGroups()); } catch { /* Group labels are additive; the list remains usable without them. */ }
+    try { setAccountGroups(await getCodexAccountGroups(true)); } catch { /* Keep the last known groups. */ }
   }, []);
-  useEffect(() => { void refreshGroups(); }, [refreshGroups]);
+  useEffect(() => {
+    void refreshGroups();
+    return subscribeTauriEvent('codex:account-groups-changed', () => void refreshGroups());
+  }, [refreshGroups]);
 
   const refreshTimer = useRef<number | undefined>(undefined);
   const scheduleRefresh = useCallback(() => {
@@ -417,12 +420,11 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
     for (const record of records ?? []) {
       let account: CodexAccount | undefined;
       if (record.platform === 'codex') {
-        if (record.linkedAccountId) account = accounts.find((entry) => entry.id === record.linkedAccountId);
-        else {
-          const email = normalizeCredentialEmail(record.email);
-          const matches = accounts.filter((entry) => normalizeCredentialEmail(entry.email) === email);
-          account = matches.length === 1 ? matches[0] : undefined;
-        }
+        const email = normalizeCredentialEmail(record.email);
+        const matches = accounts.filter((entry) => (!record.linkedAccountId || entry.id === record.linkedAccountId)
+          && normalizeCredentialEmail(entry.email) === email && !isCodexApiKeyAccount(entry)
+          && !isCodexAgentIdentityAccount(entry) && !isCodexWebSessionAccount(entry));
+        account = matches.length === 1 ? matches[0] : undefined;
       }
       const actual = account ? accountGroups.find((group) => group.accountIds.includes(account.id))?.name : undefined;
       names.set(record.id, actual ?? record.targetGroupName ?? null);
@@ -550,7 +552,8 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
 
   function showMoveGroup(records: CredentialRecordSummary[]) {
     setGroupError(null);
-    setGroupTarget('__ungrouped__');
+    const groups = new Set(records.map(groupForRecord));
+    setGroupTarget(groups.size === 1 ? groups.values().next().value ?? '__ungrouped__' : '__ungrouped__');
     setNewGroupName('');
     setDialog({ type: 'group', records });
   }
@@ -562,7 +565,7 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
     setGroupBusy(true); setGroupError(null);
     try {
       const count = await service.moveToGroup(records.map((record) => record.id), target);
-      invalidateCache();
+      invalidateCodexGroupCache();
       await refreshGroups();
       await refreshRecords();
       setDialog(null);
@@ -689,7 +692,10 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
             <AlertCircle size={12} />{t('credentialVault.check.failedShort')}
           </span>}
         </th>
-        <td><span className="credential-pill" data-tone="muted">{groupName ?? t('credentialVault.group.ungroupedLabel')}</span></td>
+        <td><button type="button" className="credential-pill credential-pill-button" data-tone="muted"
+          title={t('credentialVault.group.moveAction')} onClick={() => showMoveGroup([record])}>
+          {groupName ?? t('credentialVault.group.ungroupedLabel')}
+        </button></td>
         <td>{record.hasPassword ? <span className="credential-pill" data-tone="success">{t('credentialVault.configured')}</span> : <span className="credential-muted">—</span>}</td>
         <td>{record.hasTotp ? <div className="credential-totp-cell">
           <button type="button" className="credential-pill credential-pill-button" data-tone="success"
@@ -976,8 +982,14 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
 
       {dialog?.type === 'edit' && <CredentialEditModal initialPlatform={dialog.email ? 'codex' : initialPlatform} record={dialog.record}
         initialEmail={dialog.email} initialAccountId={dialog.accountId}
+        groups={availableGroups} initialGroupName={dialog.record && groupForRecord(dialog.record)}
         accounts={accounts} maskAccountText={maskAccountText} onClose={closeDialog}
-        onSave={async (input) => { await service.upsert(input); await refreshRecords(); if (dialog.email) await queueAction(service.scanNow); }} />}
+        onSave={async (input) => {
+          await service.upsert(input);
+          if (input.targetGroupName !== undefined) await refreshGroups();
+          await refreshRecords();
+          if (dialog.email) await queueAction(service.scanNow);
+        }} />}
       {dialog?.type === 'import' && <CredentialBatchImportModal initialPlatform={initialPlatform} onClose={closeDialog}
         onImport={async (target, text, options) => {
           const result = await service.batchImport(target, text, options);

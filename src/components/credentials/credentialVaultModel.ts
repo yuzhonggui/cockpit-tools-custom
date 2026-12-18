@@ -93,6 +93,7 @@ export function isCredentialTotp(raw: string): boolean {
 }
 
 export interface CredentialDraft {
+  targetGroupName?: string;
   platform: string;
   email: string;
   linkedAccountId: string;
@@ -109,6 +110,8 @@ export function buildCredentialUpsert(draft: CredentialDraft, existing?: Credent
     id: existing?.id,
     platform: draft.platform,
     email: draft.email.trim(),
+    ...(draft.platform === 'codex' && draft.targetGroupName !== undefined
+      ? { targetGroupName: draft.targetGroupName.trim() } : {}),
     linkedAccountId: draft.linkedAccountId === (existing?.linkedAccountId ?? '') ? undefined : draft.linkedAccountId,
     password: draft.clearPassword ? '' : draft.password || undefined,
     totpSecret: draft.clearTotp ? '' : draft.totpSecret.trim() || undefined,

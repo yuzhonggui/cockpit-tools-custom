@@ -11,10 +11,12 @@ import {
   isCredentialTotp, normalizeCredentialEmail, type CredentialDraft,
 } from './credentialVaultModel';
 
-export function CredentialEditModal({ initialPlatform, initialEmail, initialAccountId, record, accounts, maskAccountText, onSave, onClose }: {
+export function CredentialEditModal({ initialPlatform, initialEmail, initialAccountId, initialGroupName, groups, record, accounts, maskAccountText, onSave, onClose }: {
   initialPlatform: string;
   initialEmail?: string;
   initialAccountId?: string;
+  initialGroupName?: string | null;
+  groups: string[];
   record?: CredentialRecordSummary;
   accounts: CodexAccount[];
   maskAccountText: (text: string) => string;
@@ -36,6 +38,8 @@ export function CredentialEditModal({ initialPlatform, initialEmail, initialAcco
   });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const groupName = draft.targetGroupName ?? initialGroupName ?? record?.targetGroupName ?? '';
   const submitting = useRef(false);
 
   const matchingAccounts = useMemo(() => accounts.filter((account) =>
@@ -54,6 +58,10 @@ export function CredentialEditModal({ initialPlatform, initialEmail, initialAcco
     if (submitting.current) return;
     if (!isCredentialEmail(draft.email) || badTotp) {
       setError(t(badTotp ? 'credentialVault.error.totp' : 'credentialVault.error.email'));
+      return;
+    }
+    if (draft.platform === 'codex' && creatingGroup && !groupName.trim()) {
+      setError(t('credentialVault.group.nameRequired'));
       return;
     }
     submitting.current = true;
@@ -111,6 +119,26 @@ export function CredentialEditModal({ initialPlatform, initialEmail, initialAcco
               <input value={draft.linkedAccountId} placeholder={t('credentialVault.edit.optionalAccountId')} spellCheck={false}
                 onChange={(event) => update({ linkedAccountId: event.target.value.trim() })} />}
           </label>
+          {draft.platform === 'codex' && <>
+            <label>
+              <span>{t('credentialVault.group.column')}</span>
+              <select value={creatingGroup ? 'new' : 'group:' + groupName} onChange={(event) => {
+                const value = event.target.value;
+                setCreatingGroup(value === 'new');
+                update({ targetGroupName: value === 'new' ? '' : value.slice('group:'.length) });
+              }}>
+                <option value="group:">{t('credentialVault.group.ungroupedLabel')}</option>
+                {!creatingGroup && groupName && !groups.includes(groupName) &&
+                  <option value={'group:' + groupName}>{groupName}</option>}
+                {groups.map((name) => <option key={name} value={'group:' + name}>{name}</option>)}
+                <option value="new">{t('credentialVault.group.newGroup')}</option>
+              </select>
+            </label>
+            {creatingGroup && <label>
+              <span>{t('credentialVault.import.groupName')}</span>
+              <input value={groupName} required maxLength={80} onChange={(event) => update({ targetGroupName: event.target.value })} />
+            </label>}
+          </>}
           <label>
             <span>{t('credentialVault.password')}</span>
             <input type="password" value={draft.password} autoComplete="new-password" disabled={draft.clearPassword}

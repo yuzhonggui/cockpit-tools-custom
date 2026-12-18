@@ -45,6 +45,11 @@ test('credential edits omit untouched values and send explicit clears only when 
     linkedAccountId: '', password: '', totpSecret: '', remark: '',
   });
   assert.equal(buildCredentialUpsert({ ...draft, password: ' pass ' }, record).password, ' pass ');
+  const grouped = { ...record, targetGroupName: 'Old' };
+  assert.equal(buildCredentialUpsert(draft, grouped).targetGroupName, undefined);
+  assert.equal(buildCredentialUpsert({ ...draft, targetGroupName: ' Work ' }, grouped).targetGroupName, 'Work');
+  assert.equal(buildCredentialUpsert({ ...draft, targetGroupName: '' }, grouped).targetGroupName, '');
+  assert.equal(buildCredentialUpsert({ ...draft, platform: 'zed', targetGroupName: 'Work' }, grouped).targetGroupName, undefined);
 });
 
 test('TOTP validation follows the backend Base32 and URI constraints', () => {

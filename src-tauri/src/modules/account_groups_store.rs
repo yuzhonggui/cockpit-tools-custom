@@ -366,6 +366,9 @@ impl GroupStore {
                 if let Some(group) = groups.iter_mut().find(|group| {
                     group.get("name").and_then(Value::as_str).map(str::trim) == Some(group_name)
                 }) {
+                    if group.get("accountIds").is_none() {
+                        group["accountIds"] = Value::Array(Vec::new());
+                    }
                     if let Some(members) = group.get_mut("accountIds").and_then(Value::as_array_mut)
                     {
                         members.push(Value::String(account_id.into()));
@@ -396,7 +399,13 @@ impl GroupStore {
             .optional()
             .map_err(error)?;
         match existing {
-            Some((position, true)) => {
+            Some((position, has_members)) => {
+                if !has_members {
+                    tx.execute(
+                        "UPDATE account_groups SET has_members=1 WHERE scope=?1 AND source=?2 AND position=?3",
+                        params![self.scope, source, position],
+                    ).map_err(error)?;
+                }
                 tx.execute(
                     "INSERT INTO group_members(scope,source,position,member_position,account_key,payload)
                      SELECT ?1,?2,?3,COALESCE(MAX(member_position),-1)+1,?4,?5
@@ -404,7 +413,6 @@ impl GroupStore {
                     params![self.scope, source, position, account_id, encode(&account_id)?],
                 ).map_err(error)?;
             }
-            Some((_, false)) => {}
             None => {
                 let (position, sort_order): (usize, i64) = tx
                     .query_row(
@@ -622,6 +630,19 @@ impl GroupStore {
 fn valid_group(row: &Value) -> bool {
     row.as_object()
         .is_some_and(|group| group.get("accountIds").is_none_or(Value::is_array))
+}
+
+#[test]
+fn assign_member_initializes_missing_member_list() {
+    let root = tempfile::tempdir().unwrap();
+    let store = GroupStore::new(root.path().to_owned(), filename(CODEX));
+    store.replace_json(r#"[{"id":"a","name":"Old","accountIds":["user"]},{"id":"b","name":"Work"}]"#, None).unwrap();
+    store.assign_member("user", "Work", |_| panic!("group already exists")).unwrap();
+    let rows = parse_groups(&store.snapshot().unwrap().data).unwrap();
+    assert_eq!(rows, serde_json::json!([
+        {"id":"a","name":"Old","accountIds":[]},
+        {"id":"b","name":"Work","accountIds":["user"]}
+    ]).as_array().unwrap().to_owned());
 }
 
 pub(crate) fn parse_groups(data: &str) -> Result<Vec<Value>, String> {

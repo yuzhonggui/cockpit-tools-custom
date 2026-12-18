@@ -482,12 +482,24 @@ impl Vault {
         &mut self,
         input: CredentialUpsertInput,
     ) -> Result<CredentialRecordSummary, String> {
+        self.upsert_with_group_sync(input, |_| Ok(()))
+    }
+
+    pub(crate) fn upsert_with_group_sync(
+        &mut self,
+        input: CredentialUpsertInput,
+        sync_group: impl FnOnce(&CredentialRecordSummary) -> Result<(), String>,
+    ) -> Result<CredentialRecordSummary, String> {
         let input = validate_input(input)?;
+        let sync_requested = input.platform == "codex" && input.target_group_name.is_some();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
         let (mut record, _) = upsert_validated(&self.root, &tx, input)?;
+        if sync_requested {
+            sync_group(&record)?;
+        }
         tx.commit().map_err(db_error)?;
         // A missing or temporarily unavailable MFA store must not undo a saved edit.
         if !record.has_totp {
@@ -987,6 +999,12 @@ fn vault_cipher(root: &Path, conn: &Connection) -> Result<LocalVaultCipher, Stri
 
 fn validate_input(mut input: CredentialUpsertInput) -> Result<CredentialUpsertInput, String> {
     input.platform = platform_id(&input.platform)?;
+    if let Some(group) = &mut input.target_group_name {
+        *group = group.trim().to_owned();
+        if group.chars().count() > 80 || group.chars().any(char::is_control) {
+            return Err("目标分组名称无效".into());
+        }
+    }
     input.email = input.email.trim().to_string();
     if !valid_email(&input.email) {
         return Err("邮箱格式无效".into());
@@ -1650,6 +1668,22 @@ mod tests {
         assert_eq!(migrated.last_check_error, None);
         assert_eq!(migrated.last_checked_at, None);
         assert_eq!(migrated.confirmed_check_status, None);
+    }
+
+    #[test]
+    fn upsert_changes_preserves_and_clears_target_group() {
+        let root = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(root.path()).unwrap();
+        let mut draft = input("alice@example.com", None, None);
+        draft.target_group_name = Some("Old".into());
+        let id = vault.upsert(draft).unwrap().id;
+        for (group, expected) in [(Some(" Work "), Some("Work")), (None, Some("Work")), (Some(""), None)] {
+            let mut edit = input("alice@example.com", None, None);
+            edit.id = Some(id.clone());
+            edit.target_group_name = group.map(str::to_owned);
+            vault.upsert(edit).unwrap();
+            assert_eq!(vault.record(&id).unwrap().unwrap().target_group_name.as_deref(), expected);
+        }
     }
 
     #[test]

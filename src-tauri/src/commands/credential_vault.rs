@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::modules::{
@@ -103,7 +103,21 @@ pub async fn credential_vault_upsert(
     input: CredentialUpsertInput,
 ) -> Result<CredentialRecordSummary, String> {
     require_main(&window)?;
-    let result = with_vault(move |v| v.upsert(input)).await?;
+    let (result, changed) = with_vault(move |v| {
+        let mut changed = false;
+        let record = v.upsert_with_group_sync(input, |record| {
+            let accounts = codex_account::list_accounts_checked()?;
+            if let Some(account) = crate::modules::credential_vault::linked_codex_oauth(record, &accounts) {
+                sync_codex_group(&account.id, record.target_group_name.as_deref())?;
+                changed = true;
+            }
+            Ok(())
+        })?;
+        Ok((record, changed))
+    }).await?;
+    if changed {
+        notify_codex_groups_changed(&app);
+    }
     relogin_queue::notify_changed(&app);
     Ok(result)
 }
@@ -190,11 +204,36 @@ pub async fn credential_vault_check_account_status(
     crate::modules::credential_vault::check_credentials_status(ids).await
 }
 
+fn sync_codex_group(account_id: &str, group: Option<&str>) -> Result<(), String> {
+    let groups = account_groups_store::store(account_groups_store::CODEX)?;
+    match group {
+        Some(name) => groups.assign_member(account_id, name, |sort_order| {
+            serde_json::json!({
+                "id": format!("cgrp_{}", uuid::Uuid::new_v4().simple()),
+                "name": name,
+                "sortOrder": sort_order,
+                "accountIds": [account_id],
+                "createdAt": chrono::Utc::now().timestamp_millis(),
+                "quotaAutoRefreshMinutes": serde_json::Value::Null,
+            })
+        }),
+        None => groups.remove_member(account_id),
+    }
+}
+
+fn notify_codex_groups_changed(app: &AppHandle) {
+    let payload = serde_json::json!({"platformId": "codex", "reason": "credential-group"});
+    let _ = app.emit("codex:account-groups-changed", ());
+    let _ = app.emit("accounts-changed", &payload);
+    let _ = app.emit("accounts:changed", &payload);
+}
+
 /// Move selected credentials to one named group. Linked local Codex OAuth
 /// accounts are switched to the same group in the shared account-group store.
 #[tauri::command]
 pub async fn credential_vault_move_to_group(
     window: WebviewWindow,
+    app: AppHandle,
     ids: Vec<String>,
     group_name: Option<String>,
 ) -> Result<usize, String> {
@@ -204,38 +243,29 @@ pub async fn credential_vault_move_to_group(
     if group.as_ref().is_some_and(|name| name.chars().count() > 80 || name.chars().any(char::is_control)) {
         return Err("分组名称无效".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut vault = Vault::open_current()?;
+    let count = with_vault(move |vault| {
         let records = ids.iter().map(|id| vault.record(id)).collect::<Result<Vec<_>, _>>()?
             .into_iter().flatten().collect::<Vec<_>>();
         if records.is_empty() { return Ok(0); }
-        let accounts = codex_account::list_accounts_checked().unwrap_or_default();
-        let groups = account_groups_store::store(account_groups_store::CODEX)?;
+        let accounts = if records.iter().any(|record| record.platform == "codex") {
+            codex_account::list_accounts_checked()?
+        } else {
+            Vec::new()
+        };
         for record in &records {
             if record.platform == "codex" {
                 if let Some(account) = crate::modules::credential_vault::linked_codex_oauth(record, &accounts) {
-                    match group.as_deref() {
-                        Some(name) => {
-                            let account_id = account.id.clone();
-                            groups.assign_member(&account.id, name, |sort_order| {
-                                serde_json::json!({
-                                    "id": format!("cgrp_{}", uuid::Uuid::new_v4().simple()),
-                                    "name": name,
-                                    "sortOrder": sort_order,
-                                    "accountIds": [account_id],
-                                    "createdAt": chrono::Utc::now().timestamp(),
-                                    "quotaAutoRefreshMinutes": serde_json::Value::Null,
-                                })
-                            })?;
-                        }
-                        None => groups.remove_member(&account.id)?,
-                    }
+                    sync_codex_group(&account.id, group.as_deref())?;
                 }
             }
             vault.update_target_group(&record.id, group.as_deref())?;
         }
         Ok(records.len())
-    }).await.map_err(|_| "分组更新任务失败")?
+    }).await?;
+    if count > 0 {
+        notify_codex_groups_changed(&app);
+    }
+    Ok(count)
 }
 
 #[tauri::command]
