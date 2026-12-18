@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "Bị khóa",
+      "all": "Tất cả trạng thái"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "Nhóm đích",
+      "noGroup": "Không phân nhóm",
+      "newGroup": "Nhóm mới…",
+      "groupName": "Tên nhóm mới",
+      "groupNamePlaceholder": "Nhập tên nhóm mới",
+      "groupNameRequired": "Nhập tên nhóm mới.",
+      "groupLoadFailed": "Không thể tải nhóm. Bạn vẫn có thể dùng tên nhóm hiện có.",
+      "autoRelogin": "Tự động đăng nhập sau khi nhập"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "Không thể kiểm tra trạng thái tài khoản.",
+      "group": "Không thể chuyển thông tin đăng nhập vào nhóm."
+    },
+    "smsbower": {
+      "title": "Xác minh tự động bằng SMSBower",
+      "hint": "Khi bật, hệ thống sẽ tự động yêu cầu số điện thoại Mỹ và đọc mã SMS khi cần xác minh số điện thoại. Khóa API được mã hóa và lưu trong kho thông tin đăng nhập cục bộ, không bao giờ hiển thị hoặc ghi vào nhật ký.",
+      "enabled": "Đã bật",
+      "disabled": "Đã tắt",
+      "enable": "Bật xác minh tự động",
+      "disable": "Tắt xác minh tự động",
+      "apiKey": "Khóa API",
+      "apiKeyPlaceholder": "Dán khóa API SMSBower",
+      "keyStored": "Đã lưu. Để trống để giữ nguyên",
+      "baseUrl": "URL API",
+      "service": "Dịch vụ",
+      "country": "Quốc gia",
+      "usa": "Hoa Kỳ",
+      "maxPrice": "Giá tối đa",
+      "toggle": "Thu gọn hoặc mở rộng cài đặt SMSBower",
+      "customCode": "Mã dịch vụ tùy chỉnh",
+      "customCountryHint": "Quốc gia tùy chỉnh",
+      "customPrice": "Giá tùy chỉnh",
+      "save": "Lưu cài đặt",
+      "clearKey": "Xóa khóa API",
+      "clearConfirm": "Xóa khóa API SMSBower đã lưu?",
+      "saved": "Đã lưu cài đặt SMSBower",
+      "cleared": "Đã xóa khóa API SMSBower",
+      "saveFailed": "Không thể lưu cài đặt SMSBower",
+      "invalid": "Nhập dịch vụ và quốc gia hợp lệ cùng giá tối đa lớn hơn 0"
+    },
+    "export": {
+      "selected": "Xuất mục đã chọn ({{count}})",
+      "filtered": "Xuất kết quả lọc ({{count}})",
+      "row": "Xuất thông tin đăng nhập",
+      "copied": "Đã sao chép {{count}} bộ thông tin đăng nhập",
+      "downloaded": "Đã tải xuống {{count}} bộ thông tin đăng nhập",
+      "empty": "Không có thông tin đăng nhập để xuất",
+      "failed": "Không thể xuất thông tin đăng nhập",
+      "selectFirst": "Hãy chọn thông tin đăng nhập cần xuất trước. Dùng nút riêng để xuất kết quả lọc.",
+      "actionFailed": "{{method}} thất bại: {{error}}",
+      "chooseTitle": "Chọn cách xuất",
+      "clipboard": "Sao chép vào bộ nhớ tạm",
+      "file": "Lưu dưới dạng tệp .txt",
+      "confirmSelected": "Chỉ xuất {{count}} bộ thông tin đăng nhập đã chọn.",
+      "confirmFiltered": "Sẽ xuất toàn bộ {{count}} bộ thông tin đăng nhập theo bộ lọc hiện tại, kể cả các mục chưa chọn. Hãy xác nhận phạm vi xuất.",
+      "confirmSingle": "Sẽ xuất bộ thông tin đăng nhập này.",
+      "formatHint": "Tài khoản, mật khẩu và 2FA nằm trên các dòng riêng biệt. Các bản ghi cách nhau một dòng trống.",
+      "methodHint": "Chọn sao chép vào bộ nhớ tạm hoặc lưu vào tệp .txt."
+    },
+    "group": {
+      "filter": "Lọc theo nhóm",
+      "all": "Tất cả nhóm ({{count}})",
+      "ungrouped": "Chưa phân nhóm ({{count}})",
+      "ungroupedLabel": "Chưa phân nhóm",
+      "column": "Nhóm",
+      "batchMove": "Chuyển vào nhóm ({{count}})",
+      "moveTitle": "Chuyển vào nhóm",
+      "moveHint": "Chuyển {{count}} bộ thông tin đăng nhập vào nhóm đã chọn. Các tài khoản Codex cục bộ được liên kết cũng sẽ được cập nhật.",
+      "target": "Nhóm đích",
+      "moveAction": "Chuyển",
+      "newGroup": "Nhóm mới…",
+      "moved": "Đã chuyển {{count}} bộ thông tin đăng nhập",
+      "nameRequired": "Nhập tên nhóm mới"
+    },
+    "check": {
+      "selected": "Kiểm tra tài khoản bị khóa ({{count}})",
+      "filtered": "Kiểm tra kết quả lọc ({{count}})",
+      "result": "Đã kiểm tra: bình thường {{normal}} · đã đăng xuất {{offline}} · bị khóa {{banned}} · chưa liên kết {{unlinked}} · thất bại {{failed}}",
+      "summary": "Tóm tắt trạng thái tài khoản",
+      "failedShort": "Kiểm tra thất bại"
+    },
+    "filters": {
+      "reset": "Đặt lại bộ lọc"
+    },
+    "statusFilter": "Lọc theo trạng thái tài khoản",
+    "completeness": {
+      "filter": "Lọc theo mức độ đầy đủ của thông tin đăng nhập",
+      "all": "Mọi mức độ",
+      "totp": "Đã thiết lập 2FA",
+      "noTotp": "Thiếu 2FA",
+      "missingPassword": "Thiếu mật khẩu"
+    },
+    "view": {
+      "grouped": "Xem theo nhóm",
+      "flat": "Xem dạng danh sách"
     }
   },
   "reloginHelper": {

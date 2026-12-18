@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "已停權",
+      "all": "所有狀態"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "目標群組",
+      "noGroup": "不分組",
+      "newGroup": "新增群組…",
+      "groupName": "新群組名稱",
+      "groupNamePlaceholder": "請輸入新群組名稱",
+      "groupNameRequired": "請輸入新群組名稱。",
+      "groupLoadFailed": "無法載入群組，仍可輸入現有群組名稱。",
+      "autoRelogin": "匯入後自動登入"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "無法批次檢查帳號狀態。",
+      "group": "無法將認證資料批次移至群組。"
+    },
+    "smsbower": {
+      "title": "SMSBower 自動接收驗證碼",
+      "hint": "啟用後，登入時若需驗證手機號碼，系統會自動取得美國門號並讀取簡訊驗證碼。API 金鑰會加密儲存在本機的認證資料庫中，不會顯示或寫入記錄。",
+      "enabled": "已啟用",
+      "disabled": "已停用",
+      "enable": "啟用自動接收驗證碼",
+      "disable": "停用自動接收驗證碼",
+      "apiKey": "API 金鑰",
+      "apiKeyPlaceholder": "貼上 SMSBower API 金鑰",
+      "keyStored": "已儲存，留空即可保留原值",
+      "baseUrl": "API 網址",
+      "service": "服務",
+      "country": "國家",
+      "usa": "美國",
+      "maxPrice": "價格上限",
+      "toggle": "收合或展開 SMSBower 設定",
+      "customCode": "自訂服務代碼",
+      "customCountryHint": "自訂國家",
+      "customPrice": "自訂價格",
+      "save": "儲存設定",
+      "clearKey": "清除 API 金鑰",
+      "clearConfirm": "確定要清除已儲存的 SMSBower API 金鑰嗎？",
+      "saved": "已儲存 SMSBower 設定",
+      "cleared": "已清除 SMSBower API 金鑰",
+      "saveFailed": "無法儲存 SMSBower 設定",
+      "invalid": "請輸入有效的服務和國家，並將價格上限設為大於 0 的數值"
+    },
+    "export": {
+      "selected": "匯出所選項目（{{count}}）",
+      "filtered": "匯出篩選結果（{{count}}）",
+      "row": "匯出認證資料",
+      "copied": "已複製 {{count}} 筆認證資料",
+      "downloaded": "已下載 {{count}} 筆認證資料",
+      "empty": "沒有可匯出的認證資料",
+      "failed": "無法匯出認證資料",
+      "selectFirst": "請先勾選要匯出的認證資料。如要匯出篩選結果，請使用專用按鈕。",
+      "actionFailed": "{{method}}失敗：{{error}}",
+      "chooseTitle": "選擇匯出方式",
+      "clipboard": "複製到剪貼簿",
+      "file": "另存為 .txt 檔案",
+      "confirmSelected": "只會匯出所選的 {{count}} 筆認證資料。",
+      "confirmFiltered": "將匯出符合目前篩選條件的全部 {{count}} 筆認證資料，範圍不限於勾選的項目。請確認匯出範圍。",
+      "confirmSingle": "將匯出這筆認證資料。",
+      "formatHint": "帳號、密碼和 2FA 各占一行，每筆資料之間空一行。",
+      "methodHint": "請選擇複製到剪貼簿或另存為 .txt 檔案。"
+    },
+    "group": {
+      "filter": "依群組篩選",
+      "all": "所有群組（{{count}}）",
+      "ungrouped": "未分組 ({{count}})",
+      "ungroupedLabel": "未分組",
+      "column": "群組",
+      "batchMove": "移至群組 ({{count}})",
+      "moveTitle": "移至群組",
+      "moveHint": "將 {{count}} 筆認證資料移至所選群組，並同步更新已連結的本機 Codex 帳號。",
+      "target": "目標群組",
+      "moveAction": "移動",
+      "newGroup": "新增群組…",
+      "moved": "已移動 {{count}} 筆認證資料",
+      "nameRequired": "請輸入新群組名稱"
+    },
+    "check": {
+      "selected": "檢查帳號是否遭停權（{{count}}）",
+      "filtered": "檢查篩選結果（{{count}}）",
+      "result": "檢查完成：正常 {{normal}} · 已登出 {{offline}} · 已停權 {{banned}} · 未連結 {{unlinked}} · 檢查失敗 {{failed}}",
+      "summary": "帳號狀態摘要",
+      "failedShort": "檢查失敗"
+    },
+    "filters": {
+      "reset": "重設篩選條件"
+    },
+    "statusFilter": "依帳號狀態篩選",
+    "completeness": {
+      "filter": "依認證資料完整性篩選",
+      "all": "不限完整性",
+      "totp": "已設定 2FA",
+      "noTotp": "未設定 2FA",
+      "missingPassword": "缺少密碼"
+    },
+    "view": {
+      "grouped": "依群組顯示",
+      "flat": "平鋪顯示"
     }
   },
   "reloginHelper": {

@@ -83,5 +83,6 @@ pub mod codex_multi_agent;
 
 pub mod codex_proxy_country;
 pub mod credential_vault;
+pub mod smsbower;
 
 pub mod client_extensions;

@@ -73,6 +73,7 @@ function ActiveBar({ item }: { item: ReloginQueueItem }) {
 
   const waitingLogout = item.status === 'waiting_logout_all';
   const waitingManual = item.status === 'waiting_manual';
+  const smsProgress = item.manualHint?.startsWith('SMSBower ') ? item.manualHint : '';
 
   async function act(field: Field | 'cancel' | 'confirm' | 'resume') {
     if (busy.current) return;
@@ -112,8 +113,8 @@ function ActiveBar({ item }: { item: ReloginQueueItem }) {
     {item.logoutBeforeRelogin && <span className="rh-step">
       {t(waitingLogout ? 'reloginHelper.security' : 'reloginHelper.authorize')}
     </span>}
-    <span className="rh-email" title={item.email} aria-live="polite">
-      {message || (failed ? t('reloginHelper.error') : item.email)}
+    <span className="rh-email" title={smsProgress ? `${item.email} · ${smsProgress}` : item.email} aria-live="polite">
+      {message || (failed ? t('reloginHelper.error') : smsProgress || item.email)}
     </span>
     {(['email', 'password'] as const).map(field => {
       if (field === 'password' && !record?.hasPassword) return null;

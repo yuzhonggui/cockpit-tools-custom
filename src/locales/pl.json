@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "Zablokowane",
+      "all": "Wszystkie stany"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "Grupa docelowa",
+      "noGroup": "Bez grupy",
+      "newGroup": "Nowa grupa…",
+      "groupName": "Nazwa nowej grupy",
+      "groupNamePlaceholder": "Wpisz nazwę nowej grupy",
+      "groupNameRequired": "Wpisz nazwę nowej grupy.",
+      "groupLoadFailed": "Nie udało się wczytać grup. Możesz wpisać nazwę istniejącej grupy.",
+      "autoRelogin": "Zaloguj automatycznie po imporcie"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "Nie udało się sprawdzić stanu kont.",
+      "group": "Nie udało się przenieść danych logowania do grupy."
+    },
+    "smsbower": {
+      "title": "Automatyczna weryfikacja przez SMSBower",
+      "hint": "Po włączeniu tej opcji system automatycznie pobiera numer z USA i odczytuje kod SMS podczas weryfikacji telefonu. Klucz API jest szyfrowany w lokalnym sejfie i nigdy nie jest wyświetlany ani zapisywany w dziennikach.",
+      "enabled": "Włączona",
+      "disabled": "Wyłączona",
+      "enable": "Włącz automatyczną weryfikację",
+      "disable": "Wyłącz automatyczną weryfikację",
+      "apiKey": "Klucz API",
+      "apiKeyPlaceholder": "Wklej klucz API SMSBower",
+      "keyStored": "Zapisano. Pozostaw puste pole, aby zachować klucz",
+      "baseUrl": "Adres URL API",
+      "service": "Usługa",
+      "country": "Kraj",
+      "usa": "Stany Zjednoczone",
+      "maxPrice": "Cena maksymalna",
+      "toggle": "Zwiń lub rozwiń ustawienia SMSBower",
+      "customCode": "Własny kod usługi",
+      "customCountryHint": "Inny kraj",
+      "customPrice": "Własna cena",
+      "save": "Zapisz ustawienia",
+      "clearKey": "Usuń klucz API",
+      "clearConfirm": "Usunąć zapisany klucz API SMSBower?",
+      "saved": "Zapisano ustawienia SMSBower",
+      "cleared": "Usunięto klucz API SMSBower",
+      "saveFailed": "Nie udało się zapisać ustawień SMSBower",
+      "invalid": "Podaj prawidłową usługę i kraj oraz cenę maksymalną większą od zera"
+    },
+    "export": {
+      "selected": "Eksportuj zaznaczone ({{count}})",
+      "filtered": "Eksportuj wyniki filtrowania ({{count}})",
+      "row": "Eksportuj dane logowania",
+      "copied": "Skopiowane wpisy: {{count}}",
+      "downloaded": "Pobrane wpisy: {{count}}",
+      "empty": "Brak danych logowania do wyeksportowania",
+      "failed": "Nie udało się wyeksportować danych logowania",
+      "selectFirst": "Najpierw zaznacz wpisy do eksportu. Do eksportu wyników filtrowania służy osobny przycisk.",
+      "actionFailed": "Operacja „{{method}}” nie powiodła się: {{error}}",
+      "chooseTitle": "Wybierz metodę eksportu",
+      "clipboard": "Kopiuj do schowka",
+      "file": "Zapisz jako plik .txt",
+      "confirmSelected": "Wyeksportowane zostaną tylko zaznaczone wpisy ({{count}}).",
+      "confirmFiltered": "Wyeksportowane zostaną wszystkie wpisy pasujące do filtra ({{count}}), w tym niezaznaczone. Potwierdź zakres eksportu.",
+      "confirmSingle": "Ten wpis zostanie wyeksportowany.",
+      "formatHint": "Konto, hasło i 2FA znajdują się w osobnych wierszach. Wpisy oddziela pusty wiersz.",
+      "methodHint": "Wybierz kopiowanie do schowka lub zapis do pliku .txt."
+    },
+    "group": {
+      "filter": "Filtruj według grupy",
+      "all": "Wszystkie grupy ({{count}})",
+      "ungrouped": "Bez grupy ({{count}})",
+      "ungroupedLabel": "Bez grupy",
+      "column": "Grupa",
+      "batchMove": "Przenieś do grupy ({{count}})",
+      "moveTitle": "Przenieś do grupy",
+      "moveHint": "Wpisy ({{count}}) zostaną przeniesione do wybranej grupy. Powiązane lokalne konta Codex również zostaną zaktualizowane.",
+      "target": "Grupa docelowa",
+      "moveAction": "Przenieś",
+      "newGroup": "Nowa grupa…",
+      "moved": "Przeniesione wpisy: {{count}}",
+      "nameRequired": "Wpisz nazwę nowej grupy"
+    },
+    "check": {
+      "selected": "Sprawdź blokady ({{count}})",
+      "filtered": "Sprawdź wyniki filtrowania ({{count}})",
+      "result": "Zakończono sprawdzanie: aktywne {{normal}} · wylogowane {{offline}} · zablokowane {{banned}} · niepowiązane {{unlinked}} · błędy {{failed}}",
+      "summary": "Podsumowanie stanu kont",
+      "failedShort": "Błąd sprawdzania"
+    },
+    "filters": {
+      "reset": "Resetuj filtry"
+    },
+    "statusFilter": "Filtruj według stanu konta",
+    "completeness": {
+      "filter": "Filtruj według kompletności danych logowania",
+      "all": "Dowolny stopień kompletności",
+      "totp": "Skonfigurowano 2FA",
+      "noTotp": "Brak 2FA",
+      "missingPassword": "Brak hasła"
+    },
+    "view": {
+      "grouped": "Widok grupowy",
+      "flat": "Widok bez grupowania"
     }
   },
   "reloginHelper": {

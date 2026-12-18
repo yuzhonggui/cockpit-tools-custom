@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -450,7 +450,7 @@ impl QueueState {
                 }
                 relogin_driver_codex::DriverResult::AlreadyHealthy => {}
                 relogin_driver_codex::DriverResult::Failed(error) => {
-                    item.last_error = Some(error.into());
+                    item.last_error = Some(error);
                     item.set_status(Failed, clock);
                 }
             }
@@ -650,7 +650,7 @@ async fn round(app: &AppHandle, scan: bool, force_writebacks: bool) -> Result<u6
             let outcome = relogin_driver_codex::run(&app, &item, cancel).await;
             let _guard = DAEMON.maintenance.lock().await;
             if let Some(credential_id) = item.credential_id {
-                let result = match &outcome {
+                let result: Option<(&str, Option<String>)> = match &outcome {
                     relogin_driver_codex::DriverResult::Pending => {
                         Some(("pending_writeback", None))
                     }
@@ -658,12 +658,12 @@ async fn round(app: &AppHandle, scan: bool, force_writebacks: bool) -> Result<u6
                         Some(("paused_no_credential", None))
                     }
                     relogin_driver_codex::DriverResult::Failed(error) => {
-                        Some(("failed", Some(*error)))
+                        Some(("failed", Some(error.clone())))
                     }
                     relogin_driver_codex::DriverResult::AlreadyHealthy => None,
                 };
                 if let Some((status, error)) = result {
-                    if with_vault(move |v| v.record_result(&credential_id, status, error))
+                    if with_vault(move |v| v.record_result(&credential_id, status, error.as_deref()))
                         .await
                         .is_err()
                     {
@@ -871,7 +871,26 @@ pub(super) fn waiting_manual(app: &AppHandle, id: &str, hint: &str) {
 
 /// Used by unattended automation when the active item needs a human: marks the
 /// currently running Codex item as WaitingManual with the given hint.
+pub(super) fn owns_driver(id: &str) -> bool {
+    state().active.as_ref().is_some_and(|active| active.id == id && !active.cancel.is_cancelled())
+}
+
 pub(super) fn waiting_manual_any(app: &AppHandle, hint: &str) {
+    let cancel = if hint.starts_with("短信接码失败：") {
+        let guard = state();
+        guard.active.as_ref().map(|active| active.cancel.clone())
+    } else { None };
+    if let Some(cancel) = cancel {
+        // Cancel the driver so the daemon finishes this account, refunds its
+        // number, and claims the next eligible queue item.
+        waiting_manual_any_with(app, hint, false);
+        cancel.cancel();
+    } else {
+        waiting_manual_any_with(app, hint, true);
+    }
+}
+
+pub(super) fn waiting_manual_any_with(app: &AppHandle, hint: &str, focus: bool) {
     {
         let mut queue = state();
         let active_id = queue.active.as_ref().map(|active| active.id.clone());
@@ -880,6 +899,12 @@ pub(super) fn waiting_manual_any(app: &AppHandle, hint: &str) {
         }
     }
     emit_state(app);
+    if focus {
+        let handle = app.clone();
+        let _ = handle.clone().run_on_main_thread(move || {
+            if let Some(window) = handle.get_webview_window("main") { let _ = window.set_focus(); }
+        });
+    }
 }
 
 pub(super) fn auto_processing(app: &AppHandle, id: &str, hint: &str) {
@@ -1222,13 +1247,13 @@ mod tests {
             queue.queue[0].item.manual_hint.as_deref(),
             Some("manual login")
         );
-        queue.finish(&first.id, DriverResult::Failed("window closed"), 12);
+        queue.finish(&first.id, DriverResult::Failed("window closed".into()), 12);
         assert_eq!(queue.queue[0].item.status, Failed);
         assert_eq!(queue.queue[0].item.next_retry_at, None);
         let (second, cancel) = queue.claim(&pending, 13).unwrap();
         assert_eq!(second.account_id.as_deref(), Some("bob"));
         cancel.cancel();
-        queue.finish(&second.id, DriverResult::Failed("cancelled"), 14);
+        queue.finish(&second.id, DriverResult::Failed("cancelled".into()), 14);
         assert_eq!(queue.queue[1].item.next_retry_at, None);
         assert!(queue.claim(&pending, 10000).is_none());
         queue.enqueue(eligible("alice"), true);
@@ -1237,6 +1262,25 @@ mod tests {
         queue.finish(&retry.id, DriverResult::Pending, 10002);
         assert_eq!(queue.queue[0].item.status, PendingWriteback);
         assert!(queue.claim(&pending, 10003).is_none());
+    }
+
+    #[test]
+    fn sms_failure_records_reason_and_immediately_claims_next_account() {
+        use relogin_driver_codex::DriverResult;
+        let mut queue = QueueState::default();
+        let pending = HashSet::new();
+        queue.enqueue(eligible("alice"), true);
+        queue.enqueue(eligible("bob"), true);
+        let (first, _) = queue.claim(&pending, 10).unwrap();
+        assert_eq!(first.account_id.as_deref(), Some("alice"));
+        let message = "SMSBower 暂无 <= $0.20 的可用号码（当前报价约 $0.25）";
+        queue.finish(&first.id, DriverResult::Failed(message.into()), 11);
+        assert_eq!(queue.queue[0].item.status, Failed);
+        assert_eq!(queue.queue[0].item.last_error.as_deref(), Some(message));
+        let (second, _) = queue.claim(&pending, 11).unwrap();
+        assert_eq!(second.account_id.as_deref(), Some("bob"));
+        assert_eq!(second.status, Running);
+        assert_eq!(queue.snapshot().state_badge, "running");
     }
 
     #[test]

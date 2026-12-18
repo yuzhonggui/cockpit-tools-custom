@@ -21,10 +21,38 @@ export function credentialPlatformLabel(platform: string) {
   return CREDENTIAL_PLATFORMS.find(([id]) => id === platform)?.[1] ?? platform;
 }
 
-export function filterCredentialRecords(records: CredentialRecordSummary[], platform: string, query: string) {
+export interface CredentialFilters {
+  /** `all`, `ungrouped`, or a group name. */
+  group?: string;
+  /** `all`, `normal`, `offline`, `banned`, or `unlinked`. */
+  status?: string;
+  /** `all`, `totp`, `no_totp`, or `missing_password`. */
+  completeness?: string;
+}
+
+export function filterCredentialRecords(
+  records: CredentialRecordSummary[],
+  platform: string,
+  query: string,
+  filters: CredentialFilters = {},
+  groupName: (record: CredentialRecordSummary) => string | null = (record) => record.targetGroupName ?? null,
+) {
   const term = normalizeCredentialEmail(query);
-  return records.filter((record) => (!platform || record.platform === platform)
-    && (!term || normalizeCredentialEmail(record.email).includes(term)));
+  return records.filter((record) => {
+    if (platform && record.platform !== platform) return false;
+    const group = groupName(record);
+    if (term) {
+      const haystack = [record.email, record.remark ?? '', group ?? ''].join('\n').toLowerCase();
+      if (!haystack.includes(term)) return false;
+    }
+    if (filters.group === '__ungrouped__' && group) return false;
+    if (filters.group && filters.group !== 'all' && filters.group !== '__ungrouped__' && group !== filters.group) return false;
+    if (filters.status && filters.status !== 'all' && record.accountStatus !== filters.status) return false;
+    if (filters.completeness === 'totp' && !record.hasTotp) return false;
+    if (filters.completeness === 'no_totp' && record.hasTotp) return false;
+    if (filters.completeness === 'missing_password' && record.hasPassword) return false;
+    return true;
+  });
 }
 
 export function normalizeCredentialEmail(email: string) {

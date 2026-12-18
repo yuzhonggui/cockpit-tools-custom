@@ -1,14 +1,15 @@
-import { useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText, Upload } from 'lucide-react';
-import type { CredentialBatchImportResult } from '../../types/credentialVault';
+import type { CredentialBatchImportOptions, CredentialBatchImportResult } from '../../types/credentialVault';
+import { getCodexAccountGroups, type CodexAccountGroup } from '../../services/codexAccountGroupService';
 import { ModalErrorMessage } from '../ModalErrorMessage';
 import { CredentialDialog } from './CredentialDialog';
 import { CREDENTIAL_PLATFORMS, credentialError } from './credentialVaultModel';
 
 export function CredentialBatchImportModal({ initialPlatform, onImport, onClose }: {
   initialPlatform: string;
-  onImport: (platform: string, rawText: string) => Promise<CredentialBatchImportResult>;
+  onImport: (platform: string, rawText: string, options: CredentialBatchImportOptions) => Promise<CredentialBatchImportResult>;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -17,10 +18,23 @@ export function CredentialBatchImportModal({ initialPlatform, onImport, onClose 
   const operation = useRef(false);
   const [platform, setPlatform] = useState(initialPlatform);
   const [rawText, setRawText] = useState('');
+  const [groups, setGroups] = useState<CodexAccountGroup[]>([]);
+  const [groupChoice, setGroupChoice] = useState('__none__');
+  const [newGroup, setNewGroup] = useState('');
+  const [autoRelogin, setAutoRelogin] = useState(false);
   const [fileName, setFileName] = useState('');
   const [result, setResult] = useState<CredentialBatchImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (platform !== 'codex') return;
+    let alive = true;
+    void getCodexAccountGroups().then((items) => { if (alive) setGroups(items); }).catch(() => {
+      if (alive) { setGroups([]); setError(t('credentialVault.import.groupLoadFailed')); }
+    });
+    return () => { alive = false; };
+  }, [platform, t]);
 
   async function readFile(event: ChangeEvent<HTMLInputElement>) {
     const selected = event.target.files?.[0];
@@ -48,17 +62,28 @@ export function CredentialBatchImportModal({ initialPlatform, onImport, onClose 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!rawText.trim() || operation.current) return;
+    if (platform === 'codex' && groupChoice === '__new__' && !newGroup.trim()) {
+      setError(t('credentialVault.import.groupNameRequired'));
+      return;
+    }
     operation.current = true;
     setBusy(true);
     setError(null);
     setResult(null);
     try {
-      const summary = await onImport(platform, rawText);
+      const selected = groupChoice === '__new__' ? newGroup.trim() : groups.find((g) => g.id === groupChoice)?.name ?? '';
+      const summary = await onImport(platform, rawText, {
+        targetGroupName: platform === 'codex' && selected ? selected : undefined,
+        autoRelogin: platform === 'codex' && autoRelogin,
+      });
       setResult(summary);
       if (!summary.errors.length) {
         setRawText('');
         setFileName('');
       }
+      setGroupChoice('__none__');
+      setNewGroup('');
+      setAutoRelogin(false);
     } catch (failure) {
       setError(credentialError(t, failure, 'credentialVault.error.import'));
     } finally {
@@ -87,6 +112,25 @@ export function CredentialBatchImportModal({ initialPlatform, onImport, onClose 
               {!CREDENTIAL_PLATFORMS.some(([id]) => id === platform) && <option>{platform}</option>}
             </select>
           </label>
+          {platform === 'codex' && <>
+            <label>
+              <span>{t('credentialVault.import.targetGroup')}</span>
+              <select value={groupChoice} onChange={(event) => { setGroupChoice(event.target.value); setResult(null); }}>
+                <option value="__none__">{t('credentialVault.import.noGroup')}</option>
+                {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+                <option value="__new__">{t('credentialVault.import.newGroup')}</option>
+              </select>
+            </label>
+            {groupChoice === '__new__' && <label>
+              <span>{t('credentialVault.import.groupName')}</span>
+              <input value={newGroup} maxLength={80} spellCheck={false} placeholder={t('credentialVault.import.groupNamePlaceholder')}
+                onChange={(event) => setNewGroup(event.target.value)} />
+            </label>}
+            <label className="credential-checkbox-label">
+              <input type="checkbox" checked={autoRelogin} onChange={(event) => setAutoRelogin(event.target.checked)} />
+              {t('credentialVault.import.autoRelogin')}
+            </label>
+          </>}
           <label>
             <span>{t('credentialVault.import.input')}</span>
             <textarea rows={7} className="credential-import-input" value={rawText} spellCheck={false}

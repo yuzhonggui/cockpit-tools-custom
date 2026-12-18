@@ -225,6 +225,7 @@ pub(crate) mod mfa_vault_store;
 pub(crate) mod credential_vault;
 pub(crate) mod relogin_driver_codex;
 pub(crate) mod relogin_queue;
+pub(crate) mod smsbower;
 pub mod oauth;
 pub mod oauth_pending_state;
 pub mod oauth_server;

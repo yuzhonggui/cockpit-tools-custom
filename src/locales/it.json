@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "Bloccato",
+      "all": "Tutti gli stati"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "Gruppo di destinazione",
+      "noGroup": "Nessun gruppo",
+      "newGroup": "Nuovo gruppo…",
+      "groupName": "Nome del nuovo gruppo",
+      "groupNamePlaceholder": "Inserisci il nome del nuovo gruppo",
+      "groupNameRequired": "Inserisci il nome del nuovo gruppo.",
+      "groupLoadFailed": "Impossibile caricare i gruppi. Puoi usare il nome di un gruppo esistente.",
+      "autoRelogin": "Accedi automaticamente dopo l’importazione"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "Impossibile verificare lo stato degli account.",
+      "group": "Impossibile spostare le credenziali nel gruppo."
+    },
+    "smsbower": {
+      "title": "Verifica automatica con SMSBower",
+      "hint": "Se attiva, la verifica telefonica richiede automaticamente un numero statunitense e legge il codice SMS. La chiave API viene salvata in forma cifrata nell’archivio locale e non viene mai visualizzata né inserita nei log.",
+      "enabled": "Attiva",
+      "disabled": "Disattivata",
+      "enable": "Attiva verifica automatica",
+      "disable": "Disattiva verifica automatica",
+      "apiKey": "Chiave API",
+      "apiKeyPlaceholder": "Incolla la chiave API di SMSBower",
+      "keyStored": "Salvata. Lascia vuoto per mantenerla",
+      "baseUrl": "URL dell’API",
+      "service": "Servizio",
+      "country": "Paese",
+      "usa": "Stati Uniti",
+      "maxPrice": "Prezzo massimo",
+      "toggle": "Comprimi o espandi le impostazioni di SMSBower",
+      "customCode": "Codice servizio personalizzato",
+      "customCountryHint": "Altro paese",
+      "customPrice": "Prezzo personalizzato",
+      "save": "Salva impostazioni",
+      "clearKey": "Cancella chiave API",
+      "clearConfirm": "Cancellare la chiave API di SMSBower salvata?",
+      "saved": "Impostazioni di SMSBower salvate",
+      "cleared": "Chiave API di SMSBower cancellata",
+      "saveFailed": "Impossibile salvare le impostazioni di SMSBower",
+      "invalid": "Inserisci un servizio e un paese validi e un prezzo massimo maggiore di zero"
+    },
+    "export": {
+      "selected": "Esporta selezione ({{count}})",
+      "filtered": "Esporta risultati filtrati ({{count}})",
+      "row": "Esporta credenziale",
+      "copied": "Credenziali copiate: {{count}}",
+      "downloaded": "Credenziali scaricate: {{count}}",
+      "empty": "Nessuna credenziale da esportare",
+      "failed": "Esportazione delle credenziali non riuscita",
+      "selectFirst": "Seleziona prima le credenziali da esportare. Usa il pulsante dedicato per i risultati filtrati.",
+      "actionFailed": "Operazione «{{method}}» non riuscita: {{error}}",
+      "chooseTitle": "Scegli come esportare",
+      "clipboard": "Copia negli appunti",
+      "file": "Salva come file .txt",
+      "confirmSelected": "Verranno esportate solo le {{count}} credenziali selezionate.",
+      "confirmFiltered": "Verranno esportate tutte le {{count}} credenziali del filtro corrente, comprese quelle non selezionate. Conferma cosa esportare.",
+      "confirmSingle": "Verrà esportata questa credenziale.",
+      "formatHint": "Account, password e 2FA su righe separate, con una riga vuota tra le voci.",
+      "methodHint": "Scegli se copiare negli appunti o salvare in un file .txt."
+    },
+    "group": {
+      "filter": "Filtra per gruppo",
+      "all": "Tutti i gruppi ({{count}})",
+      "ungrouped": "Senza gruppo ({{count}})",
+      "ungroupedLabel": "Senza gruppo",
+      "column": "Gruppo",
+      "batchMove": "Sposta nel gruppo ({{count}})",
+      "moveTitle": "Sposta nel gruppo",
+      "moveHint": "Le {{count}} credenziali verranno spostate nel gruppo selezionato. Verranno aggiornati anche gli account Codex locali collegati.",
+      "target": "Gruppo di destinazione",
+      "moveAction": "Sposta",
+      "newGroup": "Nuovo gruppo…",
+      "moved": "Credenziali spostate: {{count}}",
+      "nameRequired": "Inserisci il nome del nuovo gruppo"
+    },
+    "check": {
+      "selected": "Verifica blocchi ({{count}})",
+      "filtered": "Verifica risultati filtrati ({{count}})",
+      "result": "Verifica completata: attivi {{normal}} · disconnessi {{offline}} · bloccati {{banned}} · non collegati {{unlinked}} · errori {{failed}}",
+      "summary": "Riepilogo dello stato degli account",
+      "failedShort": "Verifica non riuscita"
+    },
+    "filters": {
+      "reset": "Reimposta filtri"
+    },
+    "statusFilter": "Filtra per stato dell’account",
+    "completeness": {
+      "filter": "Filtra per completezza delle credenziali",
+      "all": "Qualsiasi livello di completezza",
+      "totp": "2FA configurata",
+      "noTotp": "2FA mancante",
+      "missingPassword": "Password mancante"
+    },
+    "view": {
+      "grouped": "Vista raggruppata",
+      "flat": "Vista non raggruppata"
     }
   },
   "reloginHelper": {

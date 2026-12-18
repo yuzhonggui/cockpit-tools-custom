@@ -2,6 +2,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::modules::{
+    account_groups_store,
     codex_account,
     credential_vault::{
         with_vault, CredentialBatchImportResult, CredentialRecordSummary, CredentialUpsertInput,
@@ -79,13 +80,15 @@ pub async fn credential_vault_list(
             None
         };
         for record in &mut records {
-            record.account_status = if record.platform == "codex" {
+            let derived = if record.platform == "codex" {
                 accounts
                     .as_ref()
                     .map(|accounts| relogin_queue::credential_account_status(record, accounts))
+                    .unwrap_or("unlinked")
             } else {
-                record.linked_account_id.is_none().then_some("unlinked")
+                if record.linked_account_id.is_none() { "unlinked" } else { "normal" }
             };
+            record.account_status = Some(crate::modules::credential_vault::combine_account_status(record, derived));
         }
         Ok(records)
     })
@@ -111,10 +114,24 @@ pub async fn credential_vault_batch_import(
     app: AppHandle,
     platform: String,
     raw_text: String,
+    target_group_name: Option<String>,
+    auto_relogin: Option<bool>,
 ) -> Result<CredentialBatchImportResult, String> {
     require_main(&window)?;
-    let result = with_vault(move |v| v.batch_import(&platform, &raw_text)).await?;
-    relogin_queue::notify_changed(&app);
+    if target_group_name.is_some() && platform.trim().to_ascii_lowercase() != "codex" {
+        return Err("仅 Codex 凭据支持目标分组".into());
+    }
+    if auto_relogin.unwrap_or(false)
+        && platform.trim().to_ascii_lowercase() != "codex"
+    {
+        return Err("仅 Codex 凭据支持自动登录".into());
+    }
+    let result = with_vault(move |v| v.batch_import(&platform, &raw_text, target_group_name)).await?;
+    if auto_relogin.unwrap_or(false) && !result.credential_ids.is_empty() {
+        relogin_queue::trigger_now(&app, result.credential_ids.clone()).await?;
+    } else {
+        relogin_queue::notify_changed(&app);
+    }
     Ok(result)
 }
 
@@ -149,6 +166,76 @@ pub async fn credential_vault_get_totp_code(
         return Err("重登任务已变更".into());
     }
     with_vault(move |v| v.get_totp_code(&id)).await
+}
+
+#[tauri::command]
+pub async fn credential_vault_export_credentials(
+    window: WebviewWindow,
+    ids: Option<Vec<String>>,
+    platform: Option<String>,
+    query: Option<String>,
+) -> Result<String, String> {
+    require_main(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        Vault::open_current()?.export_text(ids.as_deref(), platform.as_deref(), query.as_deref())
+    }).await.map_err(|_| "凭据导出任务失败".to_string())?
+}
+
+#[tauri::command]
+pub async fn credential_vault_check_account_status(
+    window: WebviewWindow,
+    ids: Option<Vec<String>>,
+) -> Result<crate::modules::credential_vault::CredentialCheckSummary, String> {
+    require_main(&window)?;
+    crate::modules::credential_vault::check_credentials_status(ids).await
+}
+
+/// Move selected credentials to one named group. Linked local Codex OAuth
+/// accounts are switched to the same group in the shared account-group store.
+#[tauri::command]
+pub async fn credential_vault_move_to_group(
+    window: WebviewWindow,
+    ids: Vec<String>,
+    group_name: Option<String>,
+) -> Result<usize, String> {
+    require_main(&window)?;
+    if ids.is_empty() { return Ok(0); }
+    let group = group_name.map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
+    if group.as_ref().is_some_and(|name| name.chars().count() > 80 || name.chars().any(char::is_control)) {
+        return Err("分组名称无效".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut vault = Vault::open_current()?;
+        let records = ids.iter().map(|id| vault.record(id)).collect::<Result<Vec<_>, _>>()?
+            .into_iter().flatten().collect::<Vec<_>>();
+        if records.is_empty() { return Ok(0); }
+        let accounts = codex_account::list_accounts_checked().unwrap_or_default();
+        let groups = account_groups_store::store(account_groups_store::CODEX)?;
+        for record in &records {
+            if record.platform == "codex" {
+                if let Some(account) = crate::modules::credential_vault::linked_codex_oauth(record, &accounts) {
+                    match group.as_deref() {
+                        Some(name) => {
+                            let account_id = account.id.clone();
+                            groups.assign_member(&account.id, name, |sort_order| {
+                                serde_json::json!({
+                                    "id": format!("cgrp_{}", uuid::Uuid::new_v4().simple()),
+                                    "name": name,
+                                    "sortOrder": sort_order,
+                                    "accountIds": [account_id],
+                                    "createdAt": chrono::Utc::now().timestamp(),
+                                    "quotaAutoRefreshMinutes": serde_json::Value::Null,
+                                })
+                            })?;
+                        }
+                        None => groups.remove_member(&account.id)?,
+                    }
+                }
+            }
+            vault.update_target_group(&record.id, group.as_deref())?;
+        }
+        Ok(records.len())
+    }).await.map_err(|_| "分组更新任务失败")?
 }
 
 #[tauri::command]
@@ -280,11 +367,12 @@ pub async fn codex_relogin_auto_event(
     app: AppHandle,
     kind: String,
     url: String,
+    attempt: Option<u64>,
 ) -> Result<(), String> {
     if window.label() != "credential-relogin-codex" {
         return Err("当前窗口不允许上报重登事件".into());
     }
-    relogin_driver_codex::record_auto_login_event(&app, &kind, &url);
+    relogin_driver_codex::record_auto_login_event_for_attempt(&app, &kind, &url, attempt);
     Ok(())
 }
 

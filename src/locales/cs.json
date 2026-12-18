@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "Zablokováno",
+      "all": "Všechny stavy"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "Cílová skupina",
+      "noGroup": "Bez skupiny",
+      "newGroup": "Nová skupina…",
+      "groupName": "Název nové skupiny",
+      "groupNamePlaceholder": "Zadejte název nové skupiny",
+      "groupNameRequired": "Zadejte název nové skupiny.",
+      "groupLoadFailed": "Skupiny se nepodařilo načíst. Můžete zadat název existující skupiny.",
+      "autoRelogin": "Po importu se automaticky přihlásit"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "Nepodařilo se zkontrolovat stav účtů.",
+      "group": "Přihlašovací údaje se nepodařilo přesunout do skupiny."
+    },
+    "smsbower": {
+      "title": "Automatické ověření přes SMSBower",
+      "hint": "Po zapnutí se při ověřování telefonu automaticky vyžádá americké číslo a načte kód z SMS. Klíč API je uložen zašifrovaný v místním trezoru a nikdy se nezobrazuje ani nezapisuje do protokolů.",
+      "enabled": "Zapnuto",
+      "disabled": "Vypnuto",
+      "enable": "Zapnout automatické ověření",
+      "disable": "Vypnout automatické ověření",
+      "apiKey": "Klíč API",
+      "apiKeyPlaceholder": "Vložte klíč API služby SMSBower",
+      "keyStored": "Uloženo. Chcete-li klíč zachovat, ponechte pole prázdné",
+      "baseUrl": "Adresa URL API",
+      "service": "Služba",
+      "country": "Země",
+      "usa": "Spojené státy",
+      "maxPrice": "Maximální cena",
+      "toggle": "Sbalit nebo rozbalit nastavení SMSBower",
+      "customCode": "Vlastní kód služby",
+      "customCountryHint": "Jiná země",
+      "customPrice": "Vlastní cena",
+      "save": "Uložit nastavení",
+      "clearKey": "Odstranit klíč API",
+      "clearConfirm": "Odstranit uložený klíč API služby SMSBower?",
+      "saved": "Nastavení SMSBower uloženo",
+      "cleared": "Klíč API služby SMSBower odstraněn",
+      "saveFailed": "Nastavení SMSBower se nepodařilo uložit",
+      "invalid": "Zadejte platnou službu a zemi a maximální cenu vyšší než nula"
+    },
+    "export": {
+      "selected": "Exportovat vybrané ({{count}})",
+      "filtered": "Exportovat výsledky filtru ({{count}})",
+      "row": "Exportovat přihlašovací údaje",
+      "copied": "Počet zkopírovaných záznamů: {{count}}",
+      "downloaded": "Počet stažených záznamů: {{count}}",
+      "empty": "Žádné přihlašovací údaje k exportu",
+      "failed": "Export přihlašovacích údajů se nezdařil",
+      "selectFirst": "Nejprve vyberte záznamy k exportu. Pro výsledky filtru použijte samostatné tlačítko.",
+      "actionFailed": "Operace „{{method}}“ se nezdařila: {{error}}",
+      "chooseTitle": "Vyberte způsob exportu",
+      "clipboard": "Kopírovat do schránky",
+      "file": "Uložit jako soubor .txt",
+      "confirmSelected": "Exportují se pouze vybrané záznamy ({{count}}).",
+      "confirmFiltered": "Exportují se všechny záznamy odpovídající aktuálnímu filtru ({{count}}), včetně nevybraných. Potvrďte rozsah exportu.",
+      "confirmSingle": "Exportuje se tento záznam.",
+      "formatHint": "Účet, heslo a 2FA jsou na samostatných řádcích. Záznamy odděluje prázdný řádek.",
+      "methodHint": "Zvolte kopírování do schránky nebo uložení do souboru .txt."
+    },
+    "group": {
+      "filter": "Filtrovat podle skupiny",
+      "all": "Všechny skupiny ({{count}})",
+      "ungrouped": "Bez skupiny ({{count}})",
+      "ungroupedLabel": "Bez skupiny",
+      "column": "Skupina",
+      "batchMove": "Přesunout do skupiny ({{count}})",
+      "moveTitle": "Přesunout do skupiny",
+      "moveHint": "Záznamy ({{count}}) se přesunou do vybrané skupiny. Aktualizují se i propojené místní účty Codex.",
+      "target": "Cílová skupina",
+      "moveAction": "Přesunout",
+      "newGroup": "Nová skupina…",
+      "moved": "Počet přesunutých záznamů: {{count}}",
+      "nameRequired": "Zadejte název nové skupiny"
+    },
+    "check": {
+      "selected": "Zjistit blokace ({{count}})",
+      "filtered": "Zkontrolovat výsledky filtru ({{count}})",
+      "result": "Kontrola dokončena: v pořádku {{normal}} · odhlášeno {{offline}} · zablokováno {{banned}} · nepropojeno {{unlinked}} · chyby {{failed}}",
+      "summary": "Přehled stavu účtů",
+      "failedShort": "Kontrola se nezdařila"
+    },
+    "filters": {
+      "reset": "Obnovit výchozí filtry"
+    },
+    "statusFilter": "Filtrovat podle stavu účtu",
+    "completeness": {
+      "filter": "Filtrovat podle úplnosti přihlašovacích údajů",
+      "all": "Libovolná úplnost",
+      "totp": "2FA nastaveno",
+      "noTotp": "Chybí 2FA",
+      "missingPassword": "Chybí heslo"
+    },
+    "view": {
+      "grouped": "Seskupené zobrazení",
+      "flat": "Zobrazení bez skupin"
     }
   },
   "reloginHelper": {

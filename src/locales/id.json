@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "Diblokir",
+      "all": "Semua status"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "Grup tujuan",
+      "noGroup": "Tanpa grup",
+      "newGroup": "Grup baru…",
+      "groupName": "Nama grup baru",
+      "groupNamePlaceholder": "Masukkan nama grup baru",
+      "groupNameRequired": "Masukkan nama grup baru.",
+      "groupLoadFailed": "Gagal memuat grup. Anda masih dapat menggunakan nama grup yang ada.",
+      "autoRelogin": "Masuk otomatis setelah impor"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "Gagal memeriksa status akun.",
+      "group": "Gagal memindahkan kredensial ke grup."
+    },
+    "smsbower": {
+      "title": "Verifikasi otomatis SMSBower",
+      "hint": "Jika diaktifkan, verifikasi telepon akan meminta nomor AS dan membaca kode SMS secara otomatis. Kunci API disimpan dalam bentuk terenkripsi di brankas lokal dan tidak pernah ditampilkan atau dicatat dalam log.",
+      "enabled": "Aktif",
+      "disabled": "Nonaktif",
+      "enable": "Aktifkan verifikasi otomatis",
+      "disable": "Nonaktifkan verifikasi otomatis",
+      "apiKey": "Kunci API",
+      "apiKeyPlaceholder": "Tempel kunci API SMSBower",
+      "keyStored": "Tersimpan. Kosongkan untuk mempertahankannya",
+      "baseUrl": "URL API",
+      "service": "Layanan",
+      "country": "Negara",
+      "usa": "Amerika Serikat",
+      "maxPrice": "Harga maksimum",
+      "toggle": "Ciutkan atau perluas pengaturan SMSBower",
+      "customCode": "Kode layanan khusus",
+      "customCountryHint": "Negara lain",
+      "customPrice": "Harga khusus",
+      "save": "Simpan pengaturan",
+      "clearKey": "Hapus kunci API",
+      "clearConfirm": "Hapus kunci API SMSBower yang tersimpan?",
+      "saved": "Pengaturan SMSBower disimpan",
+      "cleared": "Kunci API SMSBower dihapus",
+      "saveFailed": "Gagal menyimpan pengaturan SMSBower",
+      "invalid": "Masukkan layanan dan negara yang valid serta harga maksimum di atas nol"
+    },
+    "export": {
+      "selected": "Ekspor pilihan ({{count}})",
+      "filtered": "Ekspor hasil filter ({{count}})",
+      "row": "Ekspor kredensial",
+      "copied": "{{count}} kredensial disalin",
+      "downloaded": "{{count}} kredensial diunduh",
+      "empty": "Tidak ada kredensial untuk diekspor",
+      "failed": "Gagal mengekspor kredensial",
+      "selectFirst": "Pilih kredensial yang akan diekspor terlebih dahulu. Gunakan tombol terpisah untuk hasil filter.",
+      "actionFailed": "{{method}} gagal: {{error}}",
+      "chooseTitle": "Pilih metode ekspor",
+      "clipboard": "Salin ke papan klip",
+      "file": "Simpan sebagai berkas .txt",
+      "confirmSelected": "Hanya {{count}} kredensial yang dipilih yang akan diekspor.",
+      "confirmFiltered": "Semua {{count}} kredensial hasil filter saat ini akan diekspor, termasuk yang tidak dipilih. Konfirmasikan cakupan ekspor.",
+      "confirmSingle": "Kredensial ini akan diekspor.",
+      "formatHint": "Akun, kata sandi, dan 2FA masing-masing ditulis dalam satu baris. Setiap entri dipisahkan oleh satu baris kosong.",
+      "methodHint": "Pilih untuk menyalin ke papan klip atau menyimpan sebagai berkas .txt."
+    },
+    "group": {
+      "filter": "Filter menurut grup",
+      "all": "Semua grup ({{count}})",
+      "ungrouped": "Tanpa grup ({{count}})",
+      "ungroupedLabel": "Tanpa grup",
+      "column": "Grup",
+      "batchMove": "Pindahkan ke grup ({{count}})",
+      "moveTitle": "Pindahkan ke grup",
+      "moveHint": "{{count}} kredensial akan dipindahkan ke grup yang dipilih. Akun Codex lokal yang tertaut juga akan diperbarui.",
+      "target": "Grup tujuan",
+      "moveAction": "Pindahkan",
+      "newGroup": "Grup baru…",
+      "moved": "{{count}} kredensial dipindahkan",
+      "nameRequired": "Masukkan nama grup baru"
+    },
+    "check": {
+      "selected": "Periksa pemblokiran ({{count}})",
+      "filtered": "Periksa hasil filter ({{count}})",
+      "result": "Pemeriksaan selesai: normal {{normal}} · keluar {{offline}} · diblokir {{banned}} · tidak tertaut {{unlinked}} · gagal {{failed}}",
+      "summary": "Ringkasan status akun",
+      "failedShort": "Pemeriksaan gagal"
+    },
+    "filters": {
+      "reset": "Atur ulang filter"
+    },
+    "statusFilter": "Filter menurut status akun",
+    "completeness": {
+      "filter": "Filter menurut kelengkapan kredensial",
+      "all": "Semua tingkat kelengkapan",
+      "totp": "2FA sudah diatur",
+      "noTotp": "2FA belum diatur",
+      "missingPassword": "Tanpa kata sandi"
+    },
+    "view": {
+      "grouped": "Tampilan berkelompok",
+      "flat": "Tampilan datar"
     }
   },
   "reloginHelper": {

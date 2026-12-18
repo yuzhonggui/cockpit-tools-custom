@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "利用停止",
+      "all": "すべての状態"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "移動先グループ",
+      "noGroup": "グループなし",
+      "newGroup": "新規グループ…",
+      "groupName": "新しいグループ名",
+      "groupNamePlaceholder": "新しいグループ名を入力してください",
+      "groupNameRequired": "新しいグループ名を入力してください。",
+      "groupLoadFailed": "グループを読み込めませんでした。既存のグループ名を入力できます。",
+      "autoRelogin": "インポート後に自動でログインする"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "アカウントの状態を一括確認できませんでした。",
+      "group": "資格情報をグループに移動できませんでした。"
+    },
+    "smsbower": {
+      "title": "SMSBower による自動認証",
+      "hint": "有効にすると、電話番号の認証時に米国の番号を自動で取得し、SMS 認証コードを読み取ります。API キーはローカルの資格情報ストアに暗号化して保存され、画面にもログにも表示されません。",
+      "enabled": "有効",
+      "disabled": "無効",
+      "enable": "自動認証を有効にする",
+      "disable": "自動認証を無効にする",
+      "apiKey": "API キー",
+      "apiKeyPlaceholder": "SMSBower の API キーを貼り付けてください",
+      "keyStored": "保存済み。空欄にすると現在の値を維持します",
+      "baseUrl": "API の URL",
+      "service": "サービス",
+      "country": "国",
+      "usa": "米国",
+      "maxPrice": "上限価格",
+      "toggle": "SMSBower の設定を折りたたむ／展開する",
+      "customCode": "カスタムサービスコード",
+      "customCountryHint": "国を指定",
+      "customPrice": "価格を指定",
+      "save": "設定を保存",
+      "clearKey": "API キーを削除",
+      "clearConfirm": "保存した SMSBower の API キーを削除しますか？",
+      "saved": "SMSBower の設定を保存しました",
+      "cleared": "SMSBower の API キーを削除しました",
+      "saveFailed": "SMSBower の設定を保存できませんでした",
+      "invalid": "有効なサービスと国を指定し、上限価格に 0 より大きい値を入力してください"
+    },
+    "export": {
+      "selected": "選択項目をエクスポート（{{count}} 件）",
+      "filtered": "絞り込み結果をエクスポート（{{count}} 件）",
+      "row": "資格情報をエクスポート",
+      "copied": "資格情報を {{count}} 件コピーしました",
+      "downloaded": "資格情報を {{count}} 件ダウンロードしました",
+      "empty": "エクスポートできる資格情報がありません",
+      "failed": "資格情報のエクスポートに失敗しました",
+      "selectFirst": "エクスポートする資格情報を選択してください。絞り込み結果には専用のボタンを使用してください。",
+      "actionFailed": "「{{method}}」に失敗しました：{{error}}",
+      "chooseTitle": "エクスポート方法を選択",
+      "clipboard": "クリップボードにコピー",
+      "file": ".txt ファイルに保存",
+      "confirmSelected": "選択した {{count}} 件の資格情報のみをエクスポートします。",
+      "confirmFiltered": "未選択の項目も含め、現在の絞り込み結果 {{count}} 件すべてをエクスポートします。対象範囲を確認してください。",
+      "confirmSingle": "この資格情報をエクスポートします。",
+      "formatHint": "アカウント、パスワード、2FA を各 1 行に記載し、項目間に空行を入れます。",
+      "methodHint": "クリップボードにコピーするか、.txt ファイルに保存するかを選択してください。"
+    },
+    "group": {
+      "filter": "グループで絞り込む",
+      "all": "すべてのグループ（{{count}} 件）",
+      "ungrouped": "未分類 ({{count}})",
+      "ungroupedLabel": "未分類",
+      "column": "グループ",
+      "batchMove": "グループに移動 ({{count}})",
+      "moveTitle": "グループに移動",
+      "moveHint": "資格情報 {{count}} 件を選択したグループに移動します。関連付けられたローカルの Codex アカウントも更新されます。",
+      "target": "移動先グループ",
+      "moveAction": "移動",
+      "newGroup": "新規グループ…",
+      "moved": "資格情報を {{count}} 件移動しました",
+      "nameRequired": "新しいグループ名を入力してください"
+    },
+    "check": {
+      "selected": "利用停止を確認（{{count}} 件）",
+      "filtered": "絞り込み結果を確認（{{count}} 件）",
+      "result": "確認完了：正常 {{normal}} · ログアウト済み {{offline}} · 利用停止 {{banned}} · 未連携 {{unlinked}} · 確認失敗 {{failed}}",
+      "summary": "アカウントの状態の概要",
+      "failedShort": "確認失敗"
+    },
+    "filters": {
+      "reset": "絞り込みをリセット"
+    },
+    "statusFilter": "アカウントの状態で絞り込む",
+    "completeness": {
+      "filter": "資格情報の設定状況で絞り込む",
+      "all": "すべての設定状況",
+      "totp": "2FA 設定済み",
+      "noTotp": "2FA 未設定",
+      "missingPassword": "パスワード未設定"
+    },
+    "view": {
+      "grouped": "グループ別に表示",
+      "flat": "一覧表示"
     }
   },
   "reloginHelper": {

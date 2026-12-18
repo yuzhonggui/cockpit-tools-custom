@@ -261,6 +261,30 @@ fn install_oauth_state(state: OAuthState, proxy: Option<PendingOAuthProxy>) -> R
     Ok(())
 }
 
+pub(crate) fn relogin_session_remaining(login_id: &str) -> Duration {
+    let expiry = OAUTH_STATE.lock().ok().and_then(|guard| {
+        let state = guard.as_ref()?;
+        if !state.relogin_owned || state.login_id != login_id { return None; }
+        Some(state.expires_at)
+    }).unwrap_or(0);
+    Duration::from_secs((expiry - now_timestamp()).max(1) as u64)
+}
+
+pub(crate) fn current_relogin_login_id() -> Option<String> {
+    let guard = OAUTH_STATE.lock().ok()?;
+    let state = guard.as_ref()?;
+    if !state.relogin_owned {
+        return None;
+    }
+    Some(state.login_id.clone())
+}
+
+pub(crate) fn request_proxy_for_login(login_id: &str) -> Option<String> {
+    let current = OAUTH_STATE.lock().ok().is_some_and(|guard| guard.as_ref().is_some_and(|state| state.login_id == login_id && state.relogin_owned));
+    if !current { return None; }
+    active_proxy(login_id).ok().map(|(_, _, request_url)| request_url)
+}
+
 fn active_proxy(login_id: &str) -> Result<(String, String, String), String> {
     let guard = OAUTH_PROXY.lock().map_err(|_| "PROXY_OAUTH_UNAVAILABLE")?;
     let proxy = guard
@@ -1617,6 +1641,21 @@ fn clear_oauth_state_for_login_id(expected_login_id: &str) {
     let _ = remove_oauth_state(Some(expected_login_id), None);
 }
 
+#[cfg(test)]
+pub(crate) fn test_present_relogin_callback(fixture_code: Option<&str>) -> bool {
+    let mut guard = OAUTH_STATE.lock().unwrap();
+    *guard = Some(OAuthState { login_id: "callback-fixture".into(), auth_url: "fixture".into(), redirect_uri: "fixture".into(),
+        code_verifier: "fixture".into(), state: "fixture".into(), port: 1455, expires_at: now_timestamp() + 60,
+        code: fixture_code.map(str::to_owned), device_auth_id: None, device_user_code: None, device_poll_interval_seconds: None,
+        exchange_redirect_uri: None, proxy_required: false, relogin_owned: true });
+    drop(guard);
+    relogin_callback_ready("callback-fixture").unwrap()
+}
+#[cfg(test)]
+pub(crate) fn test_clear_relogin_state() {
+    let mut guard = OAUTH_STATE.lock().unwrap();
+    guard.take();
+}
 #[test]
 fn stale_login_cleanup_preserves_new_callback() {
     let mut pending: Option<OAuthState> = serde_json::from_value(serde_json::json!({

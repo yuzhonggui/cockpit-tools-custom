@@ -4,12 +4,13 @@ use std::{
     time::Duration,
 };
 
+use futures::StreamExt;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use url::Url;
 use uuid::Uuid;
 
-use crate::models::codex::CodexTokens;
+use crate::models::codex::{CodexAccount, CodexTokens};
 
 use super::{mfa_vault_store, secure_account_storage::LocalVaultCipher};
 
@@ -18,7 +19,8 @@ const WRITEBACK_KIND: &str = "account-credential-vault-pending-token-v1";
 const DB_FILE: &str = "credential_vault.sqlite";
 const RECORD_COLUMNS: &str = "id,platform,email_display,linked_account_id,has_password,has_totp,
     code_fetcher_configured,code_fetcher_type,remark,last_relogin_at,last_relogin_status,
-    last_relogin_error,created_at,updated_at";
+    last_relogin_error,created_at,updated_at,target_group_name,last_check_status,
+    last_check_error,last_checked_at,confirmed_check_status";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct CredentialSecretPayload {
@@ -40,12 +42,18 @@ pub struct CredentialRecordSummary {
     pub code_fetcher_configured: bool,
     pub code_fetcher_type: Option<String>,
     pub remark: Option<String>,
+    pub target_group_name: Option<String>,
     pub last_relogin_at: Option<i64>,
     pub last_relogin_status: Option<String>,
     pub last_relogin_error: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
     pub account_status: Option<&'static str>,
+    pub last_check_status: Option<String>,
+    pub last_check_error: Option<String>,
+    pub last_checked_at: Option<i64>,
+    #[serde(skip_serializing)]
+    pub confirmed_check_status: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -55,6 +63,7 @@ pub struct CredentialUpsertInput {
     pub platform: String,
     pub email: String,
     pub linked_account_id: Option<String>,
+    pub target_group_name: Option<String>,
     pub password: Option<String>,
     pub totp_secret: Option<String>,
     pub remark: Option<String>,
@@ -66,6 +75,7 @@ pub struct CredentialBatchImportResult {
     pub imported: usize,
     pub updated: usize,
     pub skipped: usize,
+    pub credential_ids: Vec<String>,
     pub errors: Vec<CredentialImportError>,
 }
 
@@ -91,16 +101,18 @@ pub struct TotpCodePreview {
     pub period: u64,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct VaultSettings {
+#[derive(Clone)]
+pub(crate) struct VaultSettings {
     pub daemon_enabled: bool,
     pub scan_interval_seconds: u64,
     pub failure_cooldown_seconds: u64,
+    pub smsbower: super::smsbower::SmsBowerConfig,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct PendingTokens {
     pub credential_id: String,
+    pub target_group_name: Option<String>,
     pub tokens: CodexTokens,
     pub proxy_url: Option<String>,
     pub expected_generation: Option<u64>,
@@ -185,8 +197,149 @@ fn read_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<CredentialRecordSum
         last_relogin_error: row.get(11)?,
         created_at: row.get(12)?,
         updated_at: row.get(13)?,
+        target_group_name: row.get(14)?,
         account_status: None,
+        last_check_status: row.get(15)?,
+        last_check_error: row.get(16)?,
+        last_checked_at: row.get(17)?,
+        confirmed_check_status: row.get(18)?,
     })
+}
+
+/// A confirmed banned/offline verdict survives list refreshes until another
+/// successful probe replaces it. Unlinked stays authoritative when the local
+/// account disappeared, and a failed probe never overrides a confirmed verdict.
+pub(crate) fn combine_account_status(record: &CredentialRecordSummary, derived: &'static str) -> &'static str {
+    if derived != "unlinked" {
+        match record.confirmed_check_status.as_deref() {
+            Some("banned") => return "banned",
+            Some("offline") => return "offline",
+            _ => {}
+        }
+    }
+    derived
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialCheckItem {
+    pub credential_id: String,
+    pub account_id: Option<String>,
+    pub status: String,
+    pub message: Option<String>,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialCheckSummary {
+    pub normal: usize,
+    pub offline: usize,
+    pub banned: usize,
+    pub unlinked: usize,
+    pub check_failed: usize,
+    pub results: Vec<CredentialCheckItem>,
+}
+
+pub(crate) fn linked_codex_oauth<'a>(
+    record: &CredentialRecordSummary,
+    accounts: &'a [CodexAccount],
+) -> Option<&'a CodexAccount> {
+    let email = normalize_email(&record.email);
+    let mut matches = accounts.iter().filter(|account| {
+        normalize_email(&account.email) == email
+            && !account.is_api_key_auth()
+            && !account.is_agent_identity_auth()
+            && !account.is_web_session_auth()
+            && record.linked_account_id.as_ref().map_or(true, |id| id == &account.id)
+    });
+    match (matches.next(), matches.next()) {
+        (Some(account), None) => Some(account),
+        _ => None,
+    }
+}
+
+fn brief_probe_message(message: &str) -> String {
+    let compact = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut result: String = compact.chars().take(500).collect();
+    if compact.chars().count() > 500 { result.push('…'); }
+    result
+}
+
+/// Probe selected credentials (or every Codex credential when ids is None)
+/// against the existing quota chain. At most four upstream checks run at once.
+pub(crate) async fn check_credentials_status(
+    ids: Option<Vec<String>>,
+) -> Result<CredentialCheckSummary, String> {
+    let selected = ids.map(|values| values.into_iter().collect::<HashSet<_>>());
+    let records = {
+        let selected = selected.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let records = Vault::open_current()?.list(Some("codex"), None)?;
+            Ok::<_, String>(records.into_iter()
+                .filter(|record| selected.as_ref().map_or(true, |chosen| chosen.contains(&record.id)))
+                .collect::<Vec<_>>())
+        }).await.map_err(|_| "凭据库读取任务失败")??
+    };
+    let accounts = tauri::async_runtime::spawn_blocking(|| super::codex_account::list_accounts_checked())
+        .await.map_err(|_| "Codex 账号读取任务失败")??;
+    let targets = records.into_iter().map(|record| {
+        let account = linked_codex_oauth(&record, &accounts).cloned();
+        (record.id, account)
+    }).collect::<Vec<_>>();
+    let probed = futures::stream::iter(targets)
+        .map(|(credential_id, account)| async move {
+            let Some(account) = account else {
+                return CredentialCheckItem {
+                    credential_id, account_id: None, status: "unlinked".into(), message: None,
+                };
+            };
+            let account_id = Some(account.id.clone());
+            let result = super::codex_quota::probe_account_status(&account).await;
+            let status = super::codex_quota::classify_account_probe(&result);
+            let message = result.err().map(|error| brief_probe_message(&error));
+            CredentialCheckItem { credential_id, account_id, status: status.into(), message }
+        })
+        .buffer_unordered(4)
+        .collect::<Vec<_>>()
+        .await;
+    let mut summary = CredentialCheckSummary::default();
+    let checked_at = timestamp();
+    for item in &probed {
+        match item.status.as_str() {
+            "normal" => summary.normal += 1,
+            "offline" => summary.offline += 1,
+            "banned" => summary.banned += 1,
+            "unlinked" => summary.unlinked += 1,
+            _ => summary.check_failed += 1,
+        }
+    }
+    let updates = probed.clone();
+    with_vault(move |vault| {
+        for item in &updates {
+            vault.record_status_check(
+                &item.credential_id, &item.status, item.message.as_deref(), checked_at,
+            )?;
+        }
+        Ok(())
+    }).await?;
+    let banned_accounts = probed.iter()
+        .filter(|item| item.status == "banned")
+        .filter_map(|item| item.account_id.clone().map(|account_id| {
+            (account_id, item.message.clone().unwrap_or_else(|| "account_deactivated".into()))
+        }))
+        .collect::<Vec<_>>();
+    for (account_id, message) in banned_accounts {
+        let saved = tauri::async_runtime::spawn_blocking(move || {
+            let Some(mut account) = super::codex_account::load_account(&account_id) else { return Ok(()); };
+            super::codex_quota::write_quota_error(&mut account, message);
+            super::codex_account::save_account_preserving_egress_proxy(&account).map(|_| ())
+        }).await.map_err(|_| "账号状态保存任务失败")?;
+        if let Err(error) = saved {
+            crate::modules::logger::log_warn(&format!("保存 Codex 封禁状态失败: {error}"));
+        }
+    }
+    summary.results = probed;
+    Ok(summary)
 }
 
 pub(crate) async fn with_vault<T: Send + 'static>(
@@ -212,7 +365,6 @@ impl Vault {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(db_error)?;
         match version {
-            1 => {}
             0 => {
                 let tx = conn
                     .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -226,6 +378,9 @@ impl Vault {
                         remark TEXT, ciphertext TEXT NOT NULL, last_relogin_at INTEGER,
                         last_relogin_status TEXT, last_relogin_error TEXT,
                         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                        target_group_name TEXT,
+                        last_check_status TEXT, last_check_error TEXT, last_checked_at INTEGER,
+                        confirmed_check_status TEXT,
                         UNIQUE(platform, email_normalized)
                     );
                     CREATE TABLE IF NOT EXISTS credential_vault_settings (
@@ -239,8 +394,32 @@ impl Vault {
                         ciphertext TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,
                         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
                     );
-                    PRAGMA user_version=1;",
+                    PRAGMA user_version=3;",
                 ).map_err(db_error)?;
+                tx.commit().map_err(db_error)?;
+            }
+            3 => {}
+            1..=2 => {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
+                for (column, definition) in [
+                    ("target_group_name", "TEXT"),
+                    ("last_check_status", "TEXT"),
+                    ("last_check_error", "TEXT"),
+                    ("last_checked_at", "INTEGER"),
+                    ("confirmed_check_status", "TEXT"),
+                ] {
+                    let exists: u32 = tx.query_row(
+                        "SELECT count(*) FROM pragma_table_info('credential_records') WHERE name=?1",
+                        [column], |row| row.get(0),
+                    ).map_err(db_error)?;
+                    if exists == 0 {
+                        tx.execute_batch(&format!("ALTER TABLE credential_records ADD COLUMN {column} {definition};"))
+                            .map_err(db_error)?;
+                    }
+                }
+                if version < 3 {
+                    tx.execute_batch("PRAGMA user_version=3;").map_err(db_error)?;
+                }
                 tx.commit().map_err(db_error)?;
             }
             _ => return Err("凭据库数据库版本不受支持".into()),
@@ -288,7 +467,7 @@ impl Vault {
         rows.collect::<Result<_, _>>().map_err(db_error)
     }
 
-    pub(super) fn record(&self, id: &str) -> Result<Option<CredentialRecordSummary>, String> {
+    pub(crate) fn record(&self, id: &str) -> Result<Option<CredentialRecordSummary>, String> {
         self.conn
             .query_row(
                 &format!("SELECT {RECORD_COLUMNS} FROM credential_records WHERE id=?1"),
@@ -323,8 +502,13 @@ impl Vault {
         &mut self,
         platform: &str,
         raw: &str,
+        target_group_name: Option<String>,
     ) -> Result<CredentialBatchImportResult, String> {
         let platform = platform_id(platform)?;
+        let group = target_group_name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+        if group.as_ref().is_some_and(|name| name.chars().count() > 80 || name.chars().any(char::is_control)) {
+            return Err("目标分组名称无效".into());
+        }
         let mut result = CredentialBatchImportResult::default();
         let tx = self
             .conn
@@ -336,7 +520,7 @@ impl Vault {
                 result.skipped += 1;
                 continue;
             }
-            let input = match parse_import_line(&platform, line).and_then(validate_input) {
+            let mut input = match parse_import_line(&platform, line).and_then(validate_input) {
                 Ok(input) => input,
                 Err(reason) => {
                     result.skipped += 1;
@@ -347,7 +531,9 @@ impl Vault {
                     continue;
                 }
             };
-            let (_, existed) = upsert_validated(&self.root, &tx, input)?;
+            input.target_group_name = group.clone();
+            let (record, existed) = upsert_validated(&self.root, &tx, input)?;
+            result.credential_ids.push(record.id);
             if existed {
                 result.updated += 1;
             } else {
@@ -371,6 +557,57 @@ impl Vault {
         }
         tx.commit().map_err(db_error)?;
         Ok(deleted)
+    }
+
+    pub(crate) fn export_text(&self, ids: Option<&[String]>, platform: Option<&str>, query: Option<&str>) -> Result<String, String> {
+        let mut entries = Vec::new();
+        let fallback = self.mfa_secrets().unwrap_or_default();
+        let records = if ids.is_none() { self.records(platform, query)? } else { Vec::new() };
+        let identifiers: Vec<String> = records.iter().map(|record| record.id.clone()).collect();
+        let wanted: Vec<&String> = match ids {
+            Some(ids) => ids.iter().collect(),
+            None => identifiers.iter().collect(),
+        };
+        for id in wanted {
+            let (email, payload) = self.stored_secrets(id)?;
+            let totp = payload.totp_secret.as_ref().cloned().or_else(|| fallback.get(&normalize_email(&email)).cloned());
+            entries.push((email, payload, totp));
+        }
+        Ok(entries.into_iter().map(|(email, payload, totp)| format!(
+            "账户：{}\n密码：{}\n2FA：{}",
+            email,
+            payload.password.unwrap_or_default().replace(['\r', '\n'], ""),
+            totp.unwrap_or_default().replace(['\r', '\n'], ""),
+        )).collect::<Vec<_>>().join("\n\n"))
+    }
+
+    pub(crate) fn update_target_group(&self, id: &str, group: Option<&str>) -> Result<(), String> {
+        let group = group.map(str::trim).filter(|name| !name.is_empty());
+        self.conn.execute(
+            "UPDATE credential_records SET target_group_name=?2,updated_at=?3 WHERE id=?1",
+            params![id, group, timestamp()],
+        ).map_err(db_error)?;
+        Ok(())
+    }
+
+    /// A failed probe is not a new account verdict: record the failure for
+    /// diagnostics while retaining the previously confirmed status.
+    pub(crate) fn record_status_check(
+        &self,
+        id: &str,
+        status: &str,
+        error: Option<&str>,
+        checked_at: i64,
+    ) -> Result<(), String> {
+        let changed = self.conn.execute(
+            "UPDATE credential_records SET
+                last_check_status=?2,
+                confirmed_check_status=CASE WHEN ?2='check_failed' THEN COALESCE(confirmed_check_status,CASE WHEN last_check_status='check_failed' THEN NULL ELSE last_check_status END) ELSE ?2 END,
+                last_check_error=?3,last_checked_at=?4 WHERE id=?1",
+            params![id, status, error, checked_at],
+        ).map_err(db_error)?;
+        if changed == 0 { return Err("凭据不存在".into()); }
+        Ok(())
     }
 
     fn mfa_secrets(&self) -> Result<HashMap<String, String>, String> {
@@ -464,11 +701,12 @@ impl Vault {
         }
     }
 
-    pub(super) fn settings(&self) -> Result<VaultSettings, String> {
+    pub(crate) fn settings(&self) -> Result<VaultSettings, String> {
         let mut settings = VaultSettings {
             daemon_enabled: true,
             scan_interval_seconds: 60,
             failure_cooldown_seconds: 900,
+            smsbower: super::smsbower::SmsBowerConfig::default(),
         };
         let mut stmt = self
             .conn
@@ -488,6 +726,27 @@ impl Vault {
                     settings.failure_cooldown_seconds =
                         value.parse::<u64>().unwrap_or(900).clamp(1, 86_400)
                 }
+                "smsbower_enabled" => settings.smsbower.enabled = value == "true",
+                "smsbower_service" if super::smsbower::valid_service(&value) => {
+                    settings.smsbower.service = value.trim().to_owned()
+                }
+                "smsbower_country" if super::smsbower::valid_country(&value) => {
+                    settings.smsbower.country = value.trim().to_owned()
+                }
+                "smsbower_max_price" => {
+                    settings.smsbower.max_price = value.trim().parse::<f64>()
+                        .ok().filter(|v| super::smsbower::valid_max_price(*v))
+                        .ok_or("已保存的 SMSBower 最大限价无效")?;
+                }
+                "smsbower_base_url" if !value.trim().is_empty() => {
+                    settings.smsbower.base_url = value
+                }
+                "smsbower_api_key" if !value.trim().is_empty() => {
+                    let cipher = LocalVaultCipher::open(&self.root, false)?;
+                    settings.smsbower.api_key = cipher
+                        .unseal(CREDENTIAL_KIND, &value)
+                        .unwrap_or_default();
+                }
                 _ => {}
             }
         }
@@ -503,6 +762,74 @@ impl Vault {
             )
             .map_err(db_error)?;
         Ok(())
+    }
+
+    pub(crate) fn save_smsbower(
+        &self,
+        enabled: bool,
+        base_url: &str,
+        api_key: Option<&str>,
+        service: &str,
+        country: &str,
+        max_price: f64,
+    ) -> Result<super::smsbower::PublicConfig, String> {
+        let service = service.trim();
+        let country = country.trim();
+        if !super::smsbower::valid_service(service) {
+            return Err("SMSBower 服务代码无效".into());
+        }
+        if !super::smsbower::valid_country(country) {
+            return Err("SMSBower 国家配置无效".into());
+        }
+        if !super::smsbower::valid_max_price(max_price) {
+            return Err("SMSBower 最大限价须为大于 0 的有限数字".into());
+        }
+        let base = base_url.trim().trim_end_matches('/');
+        let base = if base.is_empty() { "https://smsbower.app" } else { base };
+        let parsed = url::Url::parse(base).map_err(|_| "SMSBower API 域名无效")?;
+        if !matches!(parsed.scheme(), "https" | "http") || parsed.host_str().is_none() {
+            return Err("SMSBower API 域名无效".into());
+        }
+        self.conn.execute(
+            "INSERT INTO credential_vault_settings(key,value) VALUES('smsbower_enabled',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [enabled.to_string()],
+        ).map_err(db_error)?;
+        self.conn.execute(
+            "INSERT INTO credential_vault_settings(key,value) VALUES('smsbower_base_url',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [base],
+        ).map_err(db_error)?;
+        for (key, value) in [
+            ("smsbower_service", service.to_owned()),
+            ("smsbower_country", country.to_owned()),
+            ("smsbower_max_price", format!("{max_price:.12}")),
+        ] {
+            let value = value.trim().trim_end_matches('0').trim_end_matches('.');
+            self.conn.execute(
+                "INSERT INTO credential_vault_settings(key,value) VALUES(?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                params![key, value],
+            ).map_err(db_error)?;
+        }
+        if let Some(key) = api_key {
+            let key = key.trim();
+            if key.is_empty() {
+                self.conn.execute(
+                    "DELETE FROM credential_vault_settings WHERE key='smsbower_api_key'", [],
+                ).map_err(db_error)?;
+            } else {
+                let cipher = vault_cipher(&self.root, &self.conn)?;
+                let sealed = cipher.seal(CREDENTIAL_KIND, &key)?;
+                self.conn.execute(
+                    "INSERT INTO credential_vault_settings(key,value) VALUES('smsbower_api_key',?1)
+                     ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    [sealed],
+                ).map_err(db_error)?;
+            }
+        }
+        let settings = self.settings()?;
+        Ok(settings.smsbower.public())
     }
 
     pub(super) fn record_result(
@@ -631,6 +958,9 @@ impl Vault {
             ],
         )
         .map_err(db_error)?;
+        if let Some(group) = entry.payload.target_group_name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+            tx.execute("UPDATE credential_records SET target_group_name=?2 WHERE id=?1", params![entry.payload.credential_id, group]).map_err(db_error)?;
+        }
         tx.execute(
             "DELETE FROM pending_token_writebacks WHERE id=?1",
             [&entry.id],
@@ -678,19 +1008,19 @@ fn upsert_validated(
     let email = normalize_email(&input.email);
     let existing = if let Some(id) = input.id.as_deref() {
         Some(conn.query_row(
-            "SELECT id,platform,email_normalized,linked_account_id,remark,ciphertext FROM credential_records WHERE id=?1",
+            "SELECT id,platform,email_normalized,linked_account_id,remark,ciphertext,target_group_name FROM credential_records WHERE id=?1",
             [id], read_existing,
         ).optional().map_err(db_error)?.ok_or("凭据不存在")?)
     } else {
         conn.query_row(
-            "SELECT id,platform,email_normalized,linked_account_id,remark,ciphertext FROM credential_records
+            "SELECT id,platform,email_normalized,linked_account_id,remark,ciphertext,target_group_name FROM credential_records
              WHERE platform=?1 AND email_normalized=?2",
             params![input.platform, email], read_existing,
         ).optional().map_err(db_error)?
     };
     let existed = existing.is_some();
     let cipher = vault_cipher(root, conn)?;
-    let (id, mut linked, mut remark, mut secret) = if let Some(old) = existing {
+    let (id, mut linked, mut remark, mut target_group, mut secret) = if let Some(old) = existing {
         let linked = if old.platform == input.platform && old.email == email {
             old.linked
         } else {
@@ -700,11 +1030,13 @@ fn upsert_validated(
             old.id,
             linked,
             old.remark,
+            old.target_group,
             cipher.unseal(CREDENTIAL_KIND, &old.ciphertext)?,
         )
     } else {
         (
             Uuid::new_v4().to_string(),
+            None,
             None,
             None,
             CredentialSecretPayload::default(),
@@ -714,17 +1046,18 @@ fn upsert_validated(
     replace_optional(&mut secret.totp_secret, input.totp_secret);
     replace_optional(&mut linked, input.linked_account_id);
     replace_optional(&mut remark, input.remark);
+    replace_optional(&mut target_group, input.target_group_name);
     let ciphertext = cipher.seal(CREDENTIAL_KIND, &secret)?;
     conn.execute(
         "INSERT INTO credential_records(id,platform,email_normalized,email_display,linked_account_id,
-         has_password,has_totp,remark,ciphertext,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10)
+         has_password,has_totp,remark,ciphertext,created_at,updated_at,target_group_name)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11)
          ON CONFLICT(id) DO UPDATE SET platform=excluded.platform,email_normalized=excluded.email_normalized,
          email_display=excluded.email_display, linked_account_id=excluded.linked_account_id,
          has_password=excluded.has_password,has_totp=excluded.has_totp,remark=excluded.remark,
-         ciphertext=excluded.ciphertext,updated_at=excluded.updated_at",
+         ciphertext=excluded.ciphertext,updated_at=excluded.updated_at,target_group_name=excluded.target_group_name",
         params![id,input.platform,email,input.email,linked,secret.password.is_some(),secret.totp_secret.is_some(),
-                remark,ciphertext,timestamp()],
+                remark,ciphertext,timestamp(),target_group],
     ).map_err(|error| match error {
         rusqlite::Error::SqliteFailure(code, _) if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE => "该平台已存在同邮箱凭据".into(),
         other => db_error(other),
@@ -746,6 +1079,7 @@ struct ExistingRecord {
     linked: Option<String>,
     remark: Option<String>,
     ciphertext: String,
+    target_group: Option<String>,
 }
 
 fn read_existing(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExistingRecord> {
@@ -756,6 +1090,7 @@ fn read_existing(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExistingRecord> {
         linked: row.get(3)?,
         remark: row.get(4)?,
         ciphertext: row.get(5)?,
+        target_group: row.get(6)?,
     })
 }
 
@@ -1096,6 +1431,21 @@ mod tests {
     }
 
     #[test]
+    fn failed_relogin_result_keeps_concrete_sms_reason() {
+        let root = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(root.path()).unwrap();
+        let id = vault
+            .upsert(input("sms-reason@example.com", None, None))
+            .unwrap()
+            .id;
+        let reason = "SMSBower 暂无 <= $0.20 的可用号码（当前报价约 $0.25）";
+        vault.record_result(&id, "failed", Some(reason)).unwrap();
+        let record = vault.record(&id).unwrap().unwrap();
+        assert_eq!(record.last_relogin_status.as_deref(), Some("failed"));
+        assert_eq!(record.last_relogin_error.as_deref(), Some(reason));
+    }
+
+    #[test]
     fn batch_import_supports_delimiters_and_leaves_missing_fields_intact() {
         let root = tempfile::tempdir().unwrap();
         let mut vault = Vault::open(root.path()).unwrap();
@@ -1110,7 +1460,8 @@ mod tests {
              not-an-email,ignored\n\
              bad@example.com,ignored,INVALID!secret",
         );
-        let result = vault.batch_import("codex", &raw).unwrap();
+        let result = vault.batch_import("codex", &raw, None).unwrap();
+        assert_eq!(result.credential_ids.len(), 7);
         assert_eq!((result.imported, result.updated, result.skipped), (6, 1, 4));
         assert_eq!(
             result
@@ -1193,6 +1544,154 @@ mod tests {
     }
 
     #[test]
+    fn smsbower_key_is_encrypted_and_empty_updates_retain_it() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        let secret = "test-smsbower-secret-123456";
+        let saved = vault.save_smsbower(true, "https://example.test/", Some(secret), "dr", "usa", 0.13).unwrap();
+        assert!(saved.has_api_key);
+        assert_not_in_db(root.path(), &[secret]);
+        assert_eq!(vault.settings().unwrap().smsbower.api_key, secret);
+        drop(vault);
+        let vault = Vault::open(root.path()).unwrap();
+        assert!(vault.save_smsbower(true, "", None, "dr", "usa", 0.13).unwrap().has_api_key);
+        assert_eq!(vault.settings().unwrap().smsbower.api_key, secret);
+        assert!(!vault.save_smsbower(false, "", Some(""), "dr", "usa", 0.13).unwrap().has_api_key);
+        assert!(vault.settings().unwrap().smsbower.api_key.is_empty());
+    }
+
+    #[test]
+    fn export_text_keeps_raw_totp_and_blank_missing_fields() {
+        let root = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(root.path()).unwrap();
+        let existing = vault.upsert(CredentialUpsertInput {
+            platform: "codex".into(), email: "first@example.com".into(),
+            password: Some("p@ss:word".into()), totp_secret: Some("JBSWY3DPEHPK3PXP".into()), ..Default::default()
+        }).unwrap();
+        let second = vault.upsert(CredentialUpsertInput {
+            platform: "codex".into(), email: "second@example.com".into(), ..Default::default()
+        }).unwrap();
+        let expected = "账户：first@example.com\n密码：p@ss:word\n2FA：JBSWY3DPEHPK3PXP\n\n账户：second@example.com\n密码：\n2FA：";
+        assert_eq!(vault.export_text(Some(&[existing.id.clone(), second.id.clone()]), None, None).unwrap(), expected);
+        let exported = vault.export_text(None, None, None).unwrap();
+        assert!(exported.contains("账户：first@example.com\n密码：p@ss:word\n2FA：JBSWY3DPEHPK3PXP"));
+        assert_eq!(vault.export_text(Some(&[existing.id.clone(), second.id.clone()]), Some("ignored"), Some("ignored")).unwrap(), expected);
+        assert!(vault.export_text(Some(&[]), None, None).unwrap().is_empty());
+        let filtered = vault.export_text(None, Some("codex"), Some("second@example.com")).unwrap();
+        assert_eq!(filtered, "账户：second@example.com\n密码：\n2FA：");
+        assert_eq!(vault.export_text(None, Some("zed"), None).unwrap(), "");
+        assert!(vault.export_text(Some(&["missing-id".into()]), None, None).is_err());
+        mfa_vault_store::seed_saved_totp_at(root.path(), "OpenAI: SECOND@example.com", "MZXW6YTBOI======").unwrap();
+        let reopened = Vault::open(root.path()).unwrap();
+        assert!(reopened.export_text(None, Some("codex"), Some("second@example.com")).unwrap().ends_with("2FA：MZXW6YTBOI======"));
+        assert_not_in_db(root.path(), &["p@ss:word", "JBSWY3DPEHPK3PXP"]);
+    }
+
+    #[test]
+    fn smsbower_options_validate_and_survive_reopen() {
+        for (service, country, price) in [("", "usa", 0.13), ("dr", "", 0.13), ("dr", "france", 0.0), ("dr", "france", f64::NAN), ("dr", "france", f64::INFINITY)] {
+            let root = tempfile::tempdir().unwrap();
+            let vault = Vault::open(root.path()).unwrap();
+            assert!(vault.save_smsbower(true, "", None, service, country, price).is_err());
+        }
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        let saved = vault.save_smsbower(true, "", Some("secret-key"), "tg", "法国", 0.37).unwrap();
+        assert_eq!((saved.service.as_str(), saved.country.as_str(), saved.max_price), ("tg", "法国", 0.37));
+        drop(vault);
+        let vault = Vault::open(root.path()).unwrap();
+        let stored = vault.settings().unwrap().smsbower;
+        assert_eq!((stored.service.as_str(), stored.country.as_str(), stored.max_price), ("tg", "法国", 0.37));
+    }
+
+    #[test]
+    fn batch_import_preserves_group_and_returns_each_credential_id() {
+        let root = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(root.path()).unwrap();
+        let imported = vault.batch_import("codex", "alice@example.com----a\nbob@example.com----b", Some(" Work ".into())).unwrap();
+        assert_eq!(imported.credential_ids.len(), 2);
+        assert_eq!(imported.imported, 2);
+        for id in &imported.credential_ids {
+            assert_eq!(vault.record(id).unwrap().unwrap().target_group_name.as_deref(), Some("Work"));
+        }
+        let update = vault.batch_import("codex", "alice@example.com----new", None).unwrap();
+        assert_eq!(update.updated, 1);
+        assert_eq!(update.credential_ids, vec![imported.credential_ids[0].clone()]);
+        assert_eq!(
+            vault.record(&update.credential_ids[0]).unwrap().unwrap().target_group_name.as_deref(),
+            Some("Work")
+        );
+        let path = root.path().join(DB_FILE);
+        drop(vault);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("
+            ALTER TABLE credential_records RENAME TO records_v2;
+            CREATE TABLE credential_records (
+                id TEXT PRIMARY KEY, platform TEXT NOT NULL, email_normalized TEXT NOT NULL,
+                email_display TEXT NOT NULL, linked_account_id TEXT,
+                has_password INTEGER NOT NULL DEFAULT 0, has_totp INTEGER NOT NULL DEFAULT 0,
+                code_fetcher_configured INTEGER NOT NULL DEFAULT 0, code_fetcher_type TEXT,
+                remark TEXT, ciphertext TEXT NOT NULL, last_relogin_at INTEGER,
+                last_relogin_status TEXT, last_relogin_error TEXT,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                UNIQUE(platform, email_normalized)
+            );
+            INSERT INTO credential_records SELECT id,platform,email_normalized,email_display,linked_account_id,has_password,has_totp,code_fetcher_configured,code_fetcher_type,remark,ciphertext,last_relogin_at,last_relogin_status,last_relogin_error,created_at,updated_at FROM records_v2;
+            DROP TABLE records_v2;
+            PRAGMA user_version=1;").unwrap();
+        drop(conn);
+        let vault = Vault::open(root.path()).unwrap();
+        let version: u32 = vault.conn.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 3);
+        let migrated = vault.record(&update.credential_ids[0]).unwrap().unwrap();
+        assert_eq!(migrated.email, "alice@example.com");
+        assert_eq!(migrated.target_group_name, None);
+        assert_eq!(migrated.last_check_status, None);
+        assert_eq!(migrated.last_check_error, None);
+        assert_eq!(migrated.last_checked_at, None);
+        assert_eq!(migrated.confirmed_check_status, None);
+    }
+
+    #[test]
+    fn group_updates_persist_and_clearing_removes_membership() {
+        let root = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(root.path()).unwrap();
+        let record = vault.upsert(input("alice@example.com", None, None)).unwrap();
+        vault.update_target_group(&record.id, Some("  Work  ")).unwrap();
+        assert_eq!(vault.record(&record.id).unwrap().unwrap().target_group_name.as_deref(), Some("Work"));
+        vault.update_target_group(&record.id, Some("   ")).unwrap();
+        assert_eq!(vault.record(&record.id).unwrap().unwrap().target_group_name, None);
+    }
+
+    #[test]
+    fn failed_probe_preserves_confirmed_status_and_records_error_time() {
+        let root = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(root.path()).unwrap();
+        let record = vault.upsert(input("alice@example.com", None, None)).unwrap();
+        vault.record_status_check(&record.id, "banned", Some("account_deactivated"), 100).unwrap();
+        let banned = vault.record(&record.id).unwrap().unwrap();
+        assert_eq!(banned.last_check_status.as_deref(), Some("banned"));
+        assert_eq!(banned.confirmed_check_status.as_deref(), Some("banned"));
+        assert_eq!(combine_account_status(&banned, "normal"), "banned");
+
+        vault.record_status_check(&record.id, "check_failed", Some("proxy timeout"), 200).unwrap();
+        let failed = vault.record(&record.id).unwrap().unwrap();
+        assert_eq!(failed.last_check_status.as_deref(), Some("check_failed"));
+        assert_eq!(failed.confirmed_check_status.as_deref(), Some("banned"));
+        assert_eq!(failed.last_check_error.as_deref(), Some("proxy timeout"));
+        assert_eq!(failed.last_checked_at, Some(200));
+        assert_eq!(combine_account_status(&failed, "normal"), "banned");
+
+        vault.record_status_check(&record.id, "normal", None, 300).unwrap();
+        let normal = vault.record(&record.id).unwrap().unwrap();
+        assert_eq!(normal.last_check_status.as_deref(), Some("normal"));
+        assert_eq!(normal.confirmed_check_status.as_deref(), Some("normal"));
+        assert_eq!(normal.last_check_error, None);
+        assert_eq!(combine_account_status(&normal, "normal"), "normal");
+        assert_eq!(combine_account_status(&normal, "offline"), "offline");
+    }
+
+    #[test]
     fn a_pending_writeback_is_encrypted_retried_and_removed_transactionally() {
         let root = tempfile::tempdir().unwrap();
         let mut vault = Vault::open(root.path()).unwrap();
@@ -1201,6 +1700,7 @@ mod tests {
             .unwrap();
         let payload = PendingTokens {
             credential_id: record.id.clone(),
+            target_group_name: Some("Test group".into()),
             tokens: CodexTokens {
                 id_token: "example-id-token".into(),
                 access_token: "example-access-token".into(),
@@ -1236,6 +1736,7 @@ mod tests {
             payload.tokens.access_token
         );
         assert_eq!(entry.payload.expected_generation, Some(2));
+        assert_eq!(vault.pending(id.clone()).unwrap().payload.target_group_name.as_deref(), Some("Test group"));
         entry.payload.saved_account_id = Some("codex-account".into());
         vault.save_pending_progress(&entry).unwrap();
         assert_eq!(

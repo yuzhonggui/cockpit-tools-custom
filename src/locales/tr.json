@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "Yasaklı",
+      "all": "Tüm durumlar"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "Hedef grup",
+      "noGroup": "Grup yok",
+      "newGroup": "Yeni grup…",
+      "groupName": "Yeni grup adı",
+      "groupNamePlaceholder": "Yeni grup adını girin",
+      "groupNameRequired": "Yeni grup adını girin.",
+      "groupLoadFailed": "Gruplar yüklenemedi. Mevcut bir grup adını kullanabilirsiniz.",
+      "autoRelogin": "İçe aktardıktan sonra otomatik oturum aç"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "Hesap durumları kontrol edilemedi.",
+      "group": "Kimlik bilgileri gruba taşınamadı."
+    },
+    "smsbower": {
+      "title": "SMSBower ile otomatik doğrulama",
+      "hint": "Etkinleştirildiğinde telefon doğrulaması için otomatik olarak bir ABD numarası alınır ve SMS kodu okunur. API anahtarı yerel kasada şifreli olarak saklanır, hiçbir zaman gösterilmez veya günlüklere yazılmaz.",
+      "enabled": "Etkin",
+      "disabled": "Devre dışı",
+      "enable": "Otomatik doğrulamayı etkinleştir",
+      "disable": "Otomatik doğrulamayı devre dışı bırak",
+      "apiKey": "API anahtarı",
+      "apiKeyPlaceholder": "SMSBower API anahtarını yapıştırın",
+      "keyStored": "Kaydedildi. Korumak için boş bırakın",
+      "baseUrl": "API adresi",
+      "service": "Hizmet",
+      "country": "Ülke",
+      "usa": "Amerika Birleşik Devletleri",
+      "maxPrice": "Fiyat üst sınırı",
+      "toggle": "SMSBower ayarlarını daralt veya genişlet",
+      "customCode": "Özel hizmet kodu",
+      "customCountryHint": "Özel ülke",
+      "customPrice": "Özel fiyat",
+      "save": "Ayarları kaydet",
+      "clearKey": "API anahtarını sil",
+      "clearConfirm": "Kayıtlı SMSBower API anahtarı silinsin mi?",
+      "saved": "SMSBower ayarları kaydedildi",
+      "cleared": "SMSBower API anahtarı silindi",
+      "saveFailed": "SMSBower ayarları kaydedilemedi",
+      "invalid": "Geçerli bir hizmet ve ülke ile sıfırdan büyük bir fiyat üst sınırı girin"
+    },
+    "export": {
+      "selected": "Seçilenleri dışa aktar ({{count}})",
+      "filtered": "Filtre sonuçlarını dışa aktar ({{count}})",
+      "row": "Kimlik bilgilerini dışa aktar",
+      "copied": "{{count}} kayıt kopyalandı",
+      "downloaded": "{{count}} kayıt indirildi",
+      "empty": "Dışa aktarılacak kimlik bilgisi yok",
+      "failed": "Kimlik bilgileri dışa aktarılamadı",
+      "selectFirst": "Önce dışa aktarılacak kimlik bilgilerini seçin. Filtre sonuçları için ayrı düğmeyi kullanın.",
+      "actionFailed": "{{method}} başarısız oldu: {{error}}",
+      "chooseTitle": "Dışa aktarma yöntemini seçin",
+      "clipboard": "Panoya kopyala",
+      "file": ".txt dosyası olarak kaydet",
+      "confirmSelected": "Yalnızca seçilen {{count}} kayıt dışa aktarılacak.",
+      "confirmFiltered": "Seçilmeyenler de dahil olmak üzere geçerli filtreye uyan {{count}} kaydın tümü dışa aktarılacak. Kapsamı onaylayın.",
+      "confirmSingle": "Bu kayıt dışa aktarılacak.",
+      "formatHint": "Hesap, parola ve 2FA ayrı satırlarda yer alır. Kayıtlar arasında bir boş satır bırakılır.",
+      "methodHint": "Panoya kopyalamayı veya .txt dosyası olarak kaydetmeyi seçin."
+    },
+    "group": {
+      "filter": "Gruba göre filtrele",
+      "all": "Tüm gruplar ({{count}})",
+      "ungrouped": "Grupsuz ({{count}})",
+      "ungroupedLabel": "Grupsuz",
+      "column": "Grup",
+      "batchMove": "Gruba taşı ({{count}})",
+      "moveTitle": "Gruba taşı",
+      "moveHint": "{{count}} kayıt seçilen gruba taşınacak. Bağlı yerel Codex hesapları da güncellenecek.",
+      "target": "Hedef grup",
+      "moveAction": "Taşı",
+      "newGroup": "Yeni grup…",
+      "moved": "{{count}} kayıt taşındı",
+      "nameRequired": "Yeni grup adını girin"
+    },
+    "check": {
+      "selected": "Yasakları kontrol et ({{count}})",
+      "filtered": "Filtre sonuçlarını kontrol et ({{count}})",
+      "result": "Kontrol tamamlandı: normal {{normal}} · oturumu kapalı {{offline}} · yasaklı {{banned}} · bağlantısız {{unlinked}} · başarısız {{failed}}",
+      "summary": "Hesap durumu özeti",
+      "failedShort": "Kontrol başarısız"
+    },
+    "filters": {
+      "reset": "Filtreleri sıfırla"
+    },
+    "statusFilter": "Hesap durumuna göre filtrele",
+    "completeness": {
+      "filter": "Kimlik bilgilerinin eksiksizliğine göre filtrele",
+      "all": "Tüm düzeyler",
+      "totp": "2FA ayarlı",
+      "noTotp": "2FA eksik",
+      "missingPassword": "Parola eksik"
+    },
+    "view": {
+      "grouped": "Gruplu görünüm",
+      "flat": "Düz görünüm"
     }
   },
   "reloginHelper": {

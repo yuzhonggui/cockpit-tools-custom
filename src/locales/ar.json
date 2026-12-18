@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "محظور",
+      "all": "كل الحالات"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "المجموعة المستهدفة",
+      "noGroup": "بلا مجموعة",
+      "newGroup": "مجموعة جديدة…",
+      "groupName": "اسم المجموعة الجديدة",
+      "groupNamePlaceholder": "أدخل اسم المجموعة الجديدة",
+      "groupNameRequired": "أدخل اسم المجموعة الجديدة.",
+      "groupLoadFailed": "تعذر تحميل المجموعات. يمكنك إدخال اسم مجموعة موجودة.",
+      "autoRelogin": "تسجيل الدخول تلقائيًا بعد الاستيراد"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "تعذر فحص حالات الحسابات.",
+      "group": "تعذر نقل بيانات الدخول إلى المجموعة."
+    },
+    "smsbower": {
+      "title": "التحقق التلقائي عبر SMSBower",
+      "hint": "عند التفعيل، يُطلب رقم أمريكي ويُقرأ رمز الرسالة النصية تلقائيًا عند التحقق من الهاتف. يُحفظ مفتاح API مشفرًا في الخزنة المحلية ولا يُعرض أو يُكتب في السجلات.",
+      "enabled": "مفعّل",
+      "disabled": "معطّل",
+      "enable": "تفعيل التحقق التلقائي",
+      "disable": "تعطيل التحقق التلقائي",
+      "apiKey": "مفتاح API",
+      "apiKeyPlaceholder": "الصق مفتاح API لخدمة SMSBower",
+      "keyStored": "محفوظ. اترك الحقل فارغًا للاحتفاظ به",
+      "baseUrl": "عنوان API",
+      "service": "الخدمة",
+      "country": "البلد",
+      "usa": "الولايات المتحدة",
+      "maxPrice": "الحد الأقصى للسعر",
+      "toggle": "طي إعدادات SMSBower أو توسيعها",
+      "customCode": "رمز خدمة مخصص",
+      "customCountryHint": "بلد مخصص",
+      "customPrice": "سعر مخصص",
+      "save": "حفظ الإعدادات",
+      "clearKey": "مسح مفتاح API",
+      "clearConfirm": "هل تريد مسح مفتاح API المحفوظ لخدمة SMSBower؟",
+      "saved": "تم حفظ إعدادات SMSBower",
+      "cleared": "تم مسح مفتاح API لخدمة SMSBower",
+      "saveFailed": "تعذر حفظ إعدادات SMSBower",
+      "invalid": "أدخل خدمة وبلدًا صالحين وحدًا أقصى للسعر أكبر من صفر"
+    },
+    "export": {
+      "selected": "تصدير المحدد ({{count}})",
+      "filtered": "تصدير نتائج التصفية ({{count}})",
+      "row": "تصدير بيانات الدخول",
+      "copied": "عدد السجلات المنسوخة: {{count}}",
+      "downloaded": "عدد السجلات المنزّلة: {{count}}",
+      "empty": "لا توجد بيانات دخول لتصديرها",
+      "failed": "تعذر تصدير بيانات الدخول",
+      "selectFirst": "حدد بيانات الدخول المراد تصديرها أولًا. استخدم الزر المخصص لتصدير نتائج التصفية.",
+      "actionFailed": "فشلت عملية «{{method}}»: {{error}}",
+      "chooseTitle": "اختر طريقة التصدير",
+      "clipboard": "نسخ إلى الحافظة",
+      "file": "حفظ كملف ‎.txt",
+      "confirmSelected": "سيتم تصدير السجلات المحددة فقط وعددها {{count}}.",
+      "confirmFiltered": "سيتم تصدير جميع نتائج التصفية الحالية وعددها {{count}}، بما فيها السجلات غير المحددة. أكّد نطاق التصدير.",
+      "confirmSingle": "سيتم تصدير هذا السجل.",
+      "formatHint": "يُكتب كل من الحساب وكلمة المرور وبيانات المصادقة الثنائية في سطر منفصل، ويُترك سطر فارغ بين السجلات.",
+      "methodHint": "اختر النسخ إلى الحافظة أو الحفظ في ملف ‎.txt."
+    },
+    "group": {
+      "filter": "تصفية حسب المجموعة",
+      "all": "كل المجموعات ({{count}})",
+      "ungrouped": "بلا مجموعة ({{count}})",
+      "ungroupedLabel": "بلا مجموعة",
+      "column": "المجموعة",
+      "batchMove": "نقل إلى مجموعة ({{count}})",
+      "moveTitle": "نقل إلى مجموعة",
+      "moveHint": "سيتم نقل السجلات وعددها {{count}} إلى المجموعة المحددة وتحديث حسابات Codex المحلية المرتبطة بها أيضًا.",
+      "target": "المجموعة المستهدفة",
+      "moveAction": "نقل",
+      "newGroup": "مجموعة جديدة…",
+      "moved": "عدد السجلات المنقولة: {{count}}",
+      "nameRequired": "أدخل اسم المجموعة الجديدة"
+    },
+    "check": {
+      "selected": "التحقق من الحظر ({{count}})",
+      "filtered": "فحص نتائج التصفية ({{count}})",
+      "result": "اكتمل الفحص: سليمة {{normal}} · مسجّل خروجها {{offline}} · محظورة {{banned}} · غير مرتبطة {{unlinked}} · فشل فحصها {{failed}}",
+      "summary": "ملخص حالات الحسابات",
+      "failedShort": "فشل الفحص"
+    },
+    "filters": {
+      "reset": "إعادة ضبط عوامل التصفية"
+    },
+    "statusFilter": "تصفية حسب حالة الحساب",
+    "completeness": {
+      "filter": "تصفية حسب اكتمال بيانات الدخول",
+      "all": "كل مستويات الاكتمال",
+      "totp": "المصادقة الثنائية معدّة",
+      "noTotp": "المصادقة الثنائية غير معدّة",
+      "missingPassword": "كلمة المرور مفقودة"
+    },
+    "view": {
+      "grouped": "عرض حسب المجموعة",
+      "flat": "عرض في قائمة واحدة"
     }
   },
   "reloginHelper": {

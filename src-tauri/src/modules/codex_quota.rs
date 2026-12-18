@@ -1506,6 +1506,52 @@ struct CodexApiResponse {
     body: String,
 }
 
+/// A read-only account probe used by credential-vault batch checks. It uses
+/// the same quota endpoint, proxy-aware client and managed token refresh path
+/// as normal quota refresh, without opening any browser window.
+pub(crate) async fn probe_account_status(account: &CodexAccount) -> Result<(), String> {
+    if account.is_api_key_auth()
+        || account.is_agent_identity_auth()
+        || account.is_web_session_auth()
+        || codex_account::is_pending_oauth_account(account)
+    {
+        return Err("不是可检测的 Codex OAuth 账号".into());
+    }
+    let mut current = account.clone();
+    if crate::modules::codex_oauth::is_token_expired(&current.tokens.access_token) {
+        refresh_account_tokens(&mut current, "账号状态检测").await?;
+    }
+    fetch_quota(&current).await?;
+    Ok(())
+}
+
+/// Classify only explicit upstream verdicts. Network, proxy and unknown
+/// responses stay `check_failed` so a transient outage never looks like a ban.
+pub(crate) fn classify_account_probe(result: &Result<(), String>) -> &'static str {
+    let Err(error) = result else { return "normal"; };
+    let lower = error.to_lowercase();
+    let normalized = lower.replace(['_', '-'], " ");
+    for marker in [
+        "account deactivated", "account suspended", "user suspended",
+        "deactivated workspace", "organization disabled",
+    ] {
+        if normalized.contains(marker) { return "banned"; }
+    }
+    for marker in [
+        "token revoked", "token invalidated", "token expired", "expired token", "invalid grant", "refresh token expired",
+        "refresh token invalidated", "invalid refresh token", "oauth token invalid",
+        "requires reauth", "refresh token is missing", "缺少 refresh token", "缺少刷新令牌",
+    ] {
+        if normalized.contains(marker) { return "offline"; }
+    }
+    if normalized.contains("api 返回错误 401") || normalized.contains("http 401")
+        || normalized.contains("status 401") || normalized.contains("unauthorized")
+    {
+        return "offline";
+    }
+    "check_failed"
+}
+
 pub(crate) async fn fetch_profile_lifetime_tokens(account: &CodexAccount) -> Result<Option<u64>, String> {
     fetch_profile_lifetime_tokens_at(account, PROFILE_USAGE_URL).await
 }
@@ -2515,4 +2561,43 @@ async fn refresh_all_quotas_with_options(
         priority,
     )
     .await
+}
+
+#[cfg(test)]
+mod account_probe_classification_tests {
+    use super::classify_account_probe;
+
+    #[test]
+    fn explicit_ban_markers_are_banned() {
+        for marker in [
+            "account_deactivated", "account_suspended", "user_suspended",
+            "deactivated_workspace", "organization_disabled",
+        ] {
+            let error = Err(format!("API 返回错误 403 [body:{{\"detail\":\"{marker}\"}}]"));
+            assert_eq!(classify_account_probe(&error), "banned", "{marker}");
+        }
+    }
+
+    #[test]
+    fn revoked_and_expired_tokens_are_offline() {
+        for marker in ["token_revoked", "token_invalidated", "invalid_grant", "refresh_token_expired"] {
+            let error = Err(format!("Token 刷新失败: {marker}"));
+            assert_eq!(classify_account_probe(&error), "offline", "{marker}");
+        }
+        assert_eq!(classify_account_probe(&Err("API 返回错误 401".into())), "offline");
+    }
+
+    #[test]
+    fn success_is_normal_and_network_proxy_or_unknown_403_are_check_failed() {
+        assert_eq!(classify_account_probe(&Ok(())), "normal");
+        for error in [
+            "请求失败: proxy connect timed out",
+            "创建 Codex 上游客户端失败: bad proxy",
+            "API 返回错误 403 [body:{\"code\":\"unsupported_country\"}]",
+            "API 返回错误 500",
+            "解析 JSON 失败",
+        ] {
+            assert_eq!(classify_account_probe(&Err(error.into())), "check_failed", "{error}");
+        }
+    }
 }

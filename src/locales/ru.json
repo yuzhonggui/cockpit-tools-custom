@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "Заблокирован",
+      "all": "Все статусы"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "Целевая группа",
+      "noGroup": "Без группы",
+      "newGroup": "Новая группа…",
+      "groupName": "Название новой группы",
+      "groupNamePlaceholder": "Введите название новой группы",
+      "groupNameRequired": "Введите название новой группы.",
+      "groupLoadFailed": "Не удалось загрузить группы. Можно ввести название существующей группы.",
+      "autoRelogin": "Автоматически входить после импорта"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "Не удалось проверить статусы аккаунтов.",
+      "group": "Не удалось переместить учётные данные в группу."
+    },
+    "smsbower": {
+      "title": "Автоматическая проверка через SMSBower",
+      "hint": "Если функция включена, при проверке телефона система автоматически запрашивает номер США и считывает код из СМС. Ключ API хранится в локальном хранилище в зашифрованном виде, не отображается и не попадает в журналы.",
+      "enabled": "Включено",
+      "disabled": "Отключено",
+      "enable": "Включить автоматическую проверку",
+      "disable": "Отключить автоматическую проверку",
+      "apiKey": "Ключ API",
+      "apiKeyPlaceholder": "Вставьте ключ API SMSBower",
+      "keyStored": "Ключ сохранён. Оставьте поле пустым, чтобы сохранить его",
+      "baseUrl": "Адрес API",
+      "service": "Сервис",
+      "country": "Страна",
+      "usa": "США",
+      "maxPrice": "Максимальная цена",
+      "toggle": "Свернуть или развернуть настройки SMSBower",
+      "customCode": "Свой код сервиса",
+      "customCountryHint": "Другая страна",
+      "customPrice": "Своя цена",
+      "save": "Сохранить настройки",
+      "clearKey": "Удалить ключ API",
+      "clearConfirm": "Удалить сохранённый ключ API SMSBower?",
+      "saved": "Настройки SMSBower сохранены",
+      "cleared": "Ключ API SMSBower удалён",
+      "saveFailed": "Не удалось сохранить настройки SMSBower",
+      "invalid": "Укажите допустимые сервис и страну, а также максимальную цену больше нуля"
+    },
+    "export": {
+      "selected": "Экспортировать выбранное ({{count}})",
+      "filtered": "Экспортировать результаты фильтрации ({{count}})",
+      "row": "Экспортировать учётные данные",
+      "copied": "Скопировано записей: {{count}}",
+      "downloaded": "Скачано записей: {{count}}",
+      "empty": "Нет учётных данных для экспорта",
+      "failed": "Не удалось экспортировать учётные данные",
+      "selectFirst": "Сначала выберите записи для экспорта. Для результатов фильтрации используйте отдельную кнопку.",
+      "actionFailed": "Не удалось выполнить «{{method}}»: {{error}}",
+      "chooseTitle": "Выберите способ экспорта",
+      "clipboard": "Копировать в буфер обмена",
+      "file": "Сохранить в файл .txt",
+      "confirmSelected": "Будут экспортированы только выбранные записи ({{count}}).",
+      "confirmFiltered": "Будут экспортированы все записи по текущему фильтру ({{count}}), включая невыбранные. Подтвердите объём экспорта.",
+      "confirmSingle": "Будет экспортирована эта запись.",
+      "formatHint": "Аккаунт, пароль и 2FA указываются на отдельных строках. Записи разделяются пустой строкой.",
+      "methodHint": "Скопируйте данные в буфер обмена или сохраните в файл .txt."
+    },
+    "group": {
+      "filter": "Фильтр по группе",
+      "all": "Все группы ({{count}})",
+      "ungrouped": "Без группы ({{count}})",
+      "ungroupedLabel": "Без группы",
+      "column": "Группа",
+      "batchMove": "Переместить в группу ({{count}})",
+      "moveTitle": "Переместить в группу",
+      "moveHint": "Записи ({{count}}) будут перемещены в выбранную группу. Связанные локальные аккаунты Codex также будут обновлены.",
+      "target": "Целевая группа",
+      "moveAction": "Переместить",
+      "newGroup": "Новая группа…",
+      "moved": "Перемещено записей: {{count}}",
+      "nameRequired": "Введите название новой группы"
+    },
+    "check": {
+      "selected": "Проверить блокировки ({{count}})",
+      "filtered": "Проверить результаты фильтрации ({{count}})",
+      "result": "Проверка завершена: в норме {{normal}} · выполнен выход {{offline}} · заблокировано {{banned}} · без привязки {{unlinked}} · ошибок {{failed}}",
+      "summary": "Сводка по статусам аккаунтов",
+      "failedShort": "Ошибка проверки"
+    },
+    "filters": {
+      "reset": "Сбросить фильтры"
+    },
+    "statusFilter": "Фильтр по статусу аккаунта",
+    "completeness": {
+      "filter": "Фильтр по полноте учётных данных",
+      "all": "Любая полнота данных",
+      "totp": "2FA настроена",
+      "noTotp": "Нет 2FA",
+      "missingPassword": "Нет пароля"
+    },
+    "view": {
+      "grouped": "По группам",
+      "flat": "Общий список"
     }
   },
   "reloginHelper": {

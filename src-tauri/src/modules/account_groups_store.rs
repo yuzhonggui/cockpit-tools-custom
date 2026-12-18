@@ -422,7 +422,7 @@ impl GroupStore {
         tx.commit().map_err(error)
     }
 
-    pub(super) fn remove_member(&self, account_id: &str) -> Result<(), String> {
+    pub(crate) fn remove_member(&self, account_id: &str) -> Result<(), String> {
         let mut conn = self.open()?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)

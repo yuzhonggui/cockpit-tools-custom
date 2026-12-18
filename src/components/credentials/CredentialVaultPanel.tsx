@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  AlertCircle, ArrowDownToLine, Check, CheckCircle2, Clock3, Copy, FileText, Focus, KeyRound,
-  LogOut, Pencil, Play, Plus, RefreshCw, Search, ShieldCheck, Square, Trash2, X,
+  AlertCircle, ArrowDownToLine, Check, CheckCircle2, ChevronDown, ChevronUp, Clock3, Copy, Download, FileText, Focus, KeyRound,
+
+  Pencil, Play, Plus, RefreshCw, Search, ShieldCheck, Square, Trash2, X,
 } from 'lucide-react';
 import type { CodexAccount } from '../../types/codex';
-import type { CredentialRecordSummary, ReloginDaemonSnapshot } from '../../types/credentialVault';
-import { credentialVaultService as service, subscribeReloginState } from '../../services/credentialVaultService';
+import type { CredentialRecordSummary, ReloginDaemonSnapshot, SmsBowerOptions, SmsBowerSettings } from '../../types/credentialVault';
+import { credentialVaultService as service, credentialVaultService, subscribeReloginState } from '../../services/credentialVaultService';
 import { ACCOUNTS_CHANGED_EVENT, type AccountSyncEventPayload } from '../../utils/accountSyncEvents';
+import { getAccountGroups, invalidateCache, type AccountGroup } from '../../services/accountGroupService';
 import { subscribeTauriEvent } from '../../utils/tauriEventListener';
 import { CredentialAccessDialog, copyCredentialField, useTotpPreview, type CopyField } from './CredentialAccessDialog';
 import { CredentialBatchImportModal } from './CredentialBatchImportModal';
@@ -22,18 +24,217 @@ type Dialog =
   | { type: 'edit'; record?: CredentialRecordSummary; email?: string; accountId?: string }
   | { type: 'import' }
   | { type: 'access'; record: CredentialRecordSummary; guide: boolean }
-  | { type: 'delete'; records: CredentialRecordSummary[] };
+  | { type: 'delete'; records: CredentialRecordSummary[] }
+  | { type: 'group'; records: CredentialRecordSummary[] };
 
 const statusTone = {
   idle: 'muted', running: 'info', waiting_logout_all: 'warning', waiting_manual: 'warning', paused: 'muted',
   queued: 'muted', pending_writeback: 'info', succeeded: 'success', failed: 'danger',
   paused_no_credential: 'warning', normal: 'success', offline: 'danger', unlinked: 'muted',
+  banned: 'danger', check_failed: 'warning',
 } as const;
 
 const reasonKeys: Record<string, string> = {
   oauth_token_invalid: 'expired', requires_reauth: 'required',
   manual_trigger: 'manual', writeback_retry: 'writeback',
 };
+
+const SMS_SERVICE_PRESETS = [
+  { code: 'dr', name: 'OpenAI' }, { code: 'tg', name: 'Telegram' }, { code: 'go', name: 'Google' },
+  { code: 'fb', name: 'Facebook' }, { code: 'wa', name: 'WhatsApp' }, { code: 'ig', name: 'Instagram' },
+  { code: 'tw', name: 'X / Twitter' }, { code: 'am', name: 'Amazon' }, { code: 'mm', name: 'Microsoft' },
+];
+const SMS_COUNTRY_PRESETS = [
+  { id: 'usa', name: '美国', callingCode: '+1' }, { id: 'uk', name: '英国', callingCode: '+44' },
+  { id: 'ca', name: '加拿大', callingCode: '+1' }, { id: 'fr', name: '法国', callingCode: '+33' },
+  { id: 'de', name: '德国', callingCode: '+49' }, { id: 'jp', name: '日本', callingCode: '+81' },
+  { id: 'sg', name: '新加坡', callingCode: '+65' }, { id: 'au', name: '澳大利亚', callingCode: '+61' },
+];
+const SMS_PRICE_PRESETS = ['0.10', '0.13', '0.15', '0.20', '0.30', '0.50'];
+const SMS_COLLAPSE_KEY = 'cockpit.smsbower.settings.collapsed';
+
+function SmsBowerSettingsCard() {
+  const { t } = useTranslation();
+  const [settings, setSettings] = useState<SmsBowerSettings | null>(null);
+  const [apiKey, setApiKey] = useState('');
+  const [baseUrl, setBaseUrl] = useState('https://smsbower.app');
+  const [service, setService] = useState('dr');
+  const [country, setCountry] = useState('usa');
+  const [maxPrice, setMaxPrice] = useState('0.13');
+  const [options, setOptions] = useState<SmsBowerOptions>({ countries: [], services: [] });
+  const [customService, setCustomService] = useState(false);
+  const [pricePreset, setPricePreset] = useState(SMS_PRICE_PRESETS.includes('0.13') ? '0.13' : 'custom');
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return window.localStorage.getItem(SMS_COLLAPSE_KEY) === '1'; } catch { return false; }
+  });
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const setPrice = (value: string) => {
+    setMaxPrice(value);
+    setPricePreset(SMS_PRICE_PRESETS.includes(value) ? value : 'custom');
+  };
+  useEffect(() => {
+    let alive = true;
+    const smsApi = { get: () => credentialVaultService.getSmsBowerSettings(), options: () => credentialVaultService.getSmsBowerOptions() };
+    void smsApi.get().then((value) => {
+      if (!alive) return;
+      setSettings(value);
+      setBaseUrl(value.baseUrl || 'https://smsbower.app');
+      setService(value.service); setCountry(value.country); setPrice(String(value.maxPrice)); setCustomService(false);
+      void smsApi.options().then((next) => { if (alive) setOptions(next); }).catch(() => {});
+    }).catch(() => { if (alive) setError(true); });
+    return () => { alive = false; };
+  }, []);
+  const serviceOptions = [...SMS_SERVICE_PRESETS];
+  for (const entry of options.services) {
+    if (!serviceOptions.some((preset) => preset.code === entry.code)) serviceOptions.push({ code: entry.code, name: entry.name || entry.code });
+  }
+  if (service.trim() && !serviceOptions.some((entry) => entry.code === service.trim())) {
+    serviceOptions.push({ code: service.trim(), name: t('credentialVault.smsbower.customCode') });
+  }
+  const countryOptions = [
+    ...SMS_COUNTRY_PRESETS.map((entry) => ({ ...entry, label: `${entry.name} (${entry.id} · ${entry.callingCode})` })),
+    ...options.countries
+      .filter((entry) => !SMS_COUNTRY_PRESETS.some((preset) => preset.id === entry.id))
+      .map((entry) => ({ ...entry, label: `${entry.name} (${entry.id} · ${entry.callingCode})` }))
+      .sort((left, right) => left.name.localeCompare(right.name)),
+  ];
+  if (country.trim() && !countryOptions.some((entry) => entry.id === country)) {
+    countryOptions.push({ id: country, name: country, callingCode: t('credentialVault.smsbower.customCountryHint'), label: `${country}` });
+  }
+  const selectedService = customService ? '__custom__' : service.trim();
+  const toggleCollapsed = () => setCollapsed((value) => {
+    const next = !value;
+    try { window.localStorage.setItem(SMS_COLLAPSE_KEY, next ? '1' : '0'); } catch { /* Storage can be unavailable in older WebViews. */ }
+    return next;
+  });
+  const saveSms = (input: { enabled: boolean; baseUrl: string; apiKey?: string; clearApiKey?: boolean; service?: string; country?: string; maxPrice?: number }) => credentialVaultService.setSmsBowerSettings(input);
+  const save = async (enabled: boolean) => {
+    const price = Number(maxPrice);
+    if (!service.trim() || !country.trim() || !Number.isFinite(price) || price <= 0 || price > 1_000_000) {
+      setError(true); setFeedback(t('credentialVault.smsbower.invalid')); return;
+    }
+    setBusy(true); setFeedback(null); setError(false);
+    try {
+      const value = await saveSms({
+        enabled, baseUrl, service: service.trim(), country: country.trim(), maxPrice: price,
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      });
+      setSettings(value); setBaseUrl(value.baseUrl); setService(value.service); setCountry(value.country); setPrice(String(value.maxPrice)); setCustomService(false); setApiKey('');
+      setFeedback(t('credentialVault.smsbower.saved'));
+    } catch (failure) {
+      setError(true); setFeedback(`${t('credentialVault.smsbower.saveFailed')} ${String(failure)}`);
+    } finally { setBusy(false); }
+  };
+  const clear = async () => {
+    if (!settings || !window.confirm(t('credentialVault.smsbower.clearConfirm'))) return;
+    setBusy(true); setFeedback(null); setError(false);
+    try {
+      const value = await saveSms({ enabled: settings.enabled, baseUrl, clearApiKey: true });
+      setSettings(value); setService(value.service); setCountry(value.country); setPrice(String(value.maxPrice)); setApiKey('');
+      setFeedback(t('credentialVault.smsbower.cleared'));
+    } catch (failure) {
+      setError(true); setFeedback(`${t('credentialVault.smsbower.saveFailed')} ${String(failure)}`);
+    } finally { setBusy(false); }
+  };
+  const countrySummary = countryOptions.find((entry) => entry.id === country)?.label || country || '—';
+  const serviceSummary = serviceOptions.find((entry) => entry.code === service.trim())?.name || service || '—';
+  return <section className="credential-card" aria-labelledby="smsbower-settings-title">
+    <header className="credential-card-header">
+      <div className="credential-heading">
+        <span className="credential-heading-icon"><ShieldCheck size={19} /></span>
+        <h2 id="smsbower-settings-title">{t('credentialVault.smsbower.title')}</h2>
+        <span className="credential-pill" data-tone={settings?.enabled ? 'success' : 'muted'}>
+          {settings?.enabled ? t('credentialVault.smsbower.enabled') : t('credentialVault.smsbower.disabled')}
+        </span>
+        <button type="button" className="credential-icon-button credential-collapse-toggle" aria-expanded={!collapsed}
+          aria-controls="smsbower-settings-body" aria-label={t('credentialVault.smsbower.toggle')} onClick={toggleCollapsed}>
+          {collapsed ? <ChevronDown size={17} /> : <ChevronUp size={17} />}
+        </button>
+      </div>
+    </header>
+    {collapsed && <div className="credential-sms-collapsed-summary">
+      <span>{serviceSummary}</span><span aria-hidden="true">/</span><span>{countrySummary}</span>
+      <span aria-hidden="true">/</span><span>${maxPrice || '—'}</span>
+    </div>}
+    {!collapsed && <div id="smsbower-settings-body" className="credential-settings-grid">
+      <p className="credential-settings-hint">{t('credentialVault.smsbower.hint')}</p>
+      <label className="credential-settings-field">
+        <span>{t('credentialVault.smsbower.apiKey')}</span>
+        <input type="password" autoComplete="new-password" value={apiKey} disabled={busy}
+          placeholder={settings?.hasApiKey ? t('credentialVault.smsbower.keyStored') : t('credentialVault.smsbower.apiKeyPlaceholder')}
+          onChange={(event) => setApiKey(event.target.value)} />
+      </label>
+      <label className="credential-settings-field">
+        <span>{t('credentialVault.smsbower.baseUrl')}</span>
+        <input type="url" value={baseUrl} disabled={busy}
+          onChange={(event) => setBaseUrl(event.target.value)} />
+      </label>
+      <label className="credential-settings-field">
+        <span>{t('credentialVault.smsbower.service')}</span>
+        <select value={selectedService} disabled={busy} aria-label={t('credentialVault.smsbower.service')}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value === '__custom__') { setCustomService(true); return; }
+            setCustomService(false); setService(value);
+          }}>
+          {serviceOptions.map((entry) => <option key={entry.code} value={entry.code}>{entry.name} ({entry.code})</option>)}
+          <option value="__custom__">{t('credentialVault.smsbower.customCode')}</option>
+        </select>
+      </label>
+      {selectedService === '__custom__' && <label className="credential-settings-field">
+        <span>{t('credentialVault.smsbower.customCode')}</span>
+        <input value={service} disabled={busy} placeholder="dr" aria-label={t('credentialVault.smsbower.customCode')}
+          onChange={(event) => setService(event.target.value)} />
+      </label>}
+      <label className="credential-settings-field">
+        <span>{t('credentialVault.smsbower.country')}</span>
+        <select value={country} disabled={busy} aria-label={t('credentialVault.smsbower.country')}
+          onChange={(event) => setCountry(event.target.value)}>
+          {countryOptions.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+        </select>
+      </label>
+      <label className="credential-settings-field">
+        <span>{t('credentialVault.smsbower.maxPrice')}</span>
+        <select value={pricePreset} disabled={busy} aria-label={t('credentialVault.smsbower.maxPrice')}
+          onChange={(event) => {
+            const value = event.target.value;
+            setPricePreset(value);
+            if (value !== 'custom') setMaxPrice(value);
+          }}>
+          {SMS_PRICE_PRESETS.map((value) => <option key={value} value={value}>${value} USD</option>)}
+          <option value="custom">{t('credentialVault.smsbower.customPrice')}</option>
+        </select>
+      </label>
+      {pricePreset === 'custom' && <label className="credential-settings-field">
+        <span>{t('credentialVault.smsbower.customPrice')}</span>
+        <input type="number" min="0" step="any" value={maxPrice} disabled={busy}
+          aria-label={t('credentialVault.smsbower.customPrice')}
+          onChange={(event) => setMaxPrice(event.target.value)} />
+      </label>}
+      <dl className="credential-settings-facts">
+        <div><dt>{t('credentialVault.smsbower.service')}</dt><dd>{service || '—'}</dd></div>
+        <div><dt>{t('credentialVault.smsbower.country')}</dt><dd>{countrySummary}</dd></div>
+        <div><dt>{t('credentialVault.smsbower.maxPrice')}</dt><dd>${maxPrice || '—'} USD</dd></div>
+      </dl>
+      <div className="credential-settings-actions">
+        <button type="button" className="btn btn-primary credential-action" disabled={busy} onClick={() => void save(!settings?.enabled)}>
+          {settings?.enabled ? t('credentialVault.smsbower.disable') : t('credentialVault.smsbower.enable')}
+        </button>
+        <button type="button" className="btn btn-secondary credential-action" disabled={busy} onClick={() => void save(Boolean(settings?.enabled))}>
+          {t('credentialVault.smsbower.save')}
+        </button>
+        <button type="button" className="btn btn-secondary credential-action" disabled={busy || !settings?.hasApiKey} onClick={() => void clear()}>
+          {t('credentialVault.smsbower.clearKey')}
+        </button>
+      </div>
+      {feedback && <div className={error ? 'credential-inline-error' : 'credential-feedback'} role={error ? 'alert' : 'status'}>
+        {error ? <AlertCircle size={16} /> : <Check size={16} />}{feedback}
+      </div>}
+    </div>}
+  </section>;
+}
 
 function ReloginShortcuts({ record }: { record: CredentialRecordSummary }) {
   const { t } = useTranslation();
@@ -92,6 +293,18 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
   const { t } = useTranslation();
   const [platform, setPlatform] = useState(defaultPlatform);
   const [query, setQuery] = useState('');
+  const [groupFilter, setGroupFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [completenessFilter, setCompletenessFilter] = useState('all');
+  const [displayMode, setDisplayMode] = useState<'flat' | 'grouped'>('flat');
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const [accountGroups, setAccountGroups] = useState<AccountGroup[]>([]);
+  const [exportRequest, setExportRequest] = useState<{ ids: string[]; scope: 'selected' | 'filtered' | 'single' } | null>(null);
+  const [checkBusy, setCheckBusy] = useState(false);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
+  const [groupTarget, setGroupTarget] = useState('__ungrouped__');
+  const [newGroupName, setNewGroupName] = useState('');
   const [records, setRecords] = useState<CredentialRecordSummary[] | null>(null);
   const [queue, setQueue] = useState<ReloginDaemonSnapshot | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -100,6 +313,7 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
   const [queueError, setQueueError] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean } | null>(null);
   const [queueBusy, setQueueBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -122,6 +336,11 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
       if (request === recordsVersion.current) setRecordsError(true);
     }
   }, []);
+
+  const refreshGroups = useCallback(async () => {
+    try { setAccountGroups(await getAccountGroups()); } catch { /* Group labels are additive; the list remains usable without them. */ }
+  }, []);
+  useEffect(() => { void refreshGroups(); }, [refreshGroups]);
 
   const refreshTimer = useRef<number | undefined>(undefined);
   const scheduleRefresh = useCallback(() => {
@@ -193,8 +412,81 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
         })) scheduleRefresh();
   }, [queue, scheduleRefresh]);
 
-  const visible = useMemo(() => filterCredentialRecords(records ?? [], platform, query), [records, platform, query]);
+  const groupNamesByCredential = useMemo(() => {
+    const names = new Map<string, string | null>();
+    for (const record of records ?? []) {
+      let account: CodexAccount | undefined;
+      if (record.platform === 'codex') {
+        if (record.linkedAccountId) account = accounts.find((entry) => entry.id === record.linkedAccountId);
+        else {
+          const email = normalizeCredentialEmail(record.email);
+          const matches = accounts.filter((entry) => normalizeCredentialEmail(entry.email) === email);
+          account = matches.length === 1 ? matches[0] : undefined;
+        }
+      }
+      const actual = account ? accountGroups.find((group) => group.accountIds.includes(account.id))?.name : undefined;
+      names.set(record.id, actual ?? record.targetGroupName ?? null);
+    }
+    return names;
+  }, [records, accounts, accountGroups]);
+  const groupForRecord = useCallback((record: CredentialRecordSummary) =>
+    groupNamesByCredential.get(record.id) ?? record.targetGroupName ?? null, [groupNamesByCredential]);
+  const availableGroups = useMemo(() => {
+    const names = new Set<string>();
+    for (const group of accountGroups) names.add(group.name);
+    for (const record of records ?? []) {
+      const name = groupNamesByCredential.get(record.id);
+      if (name) names.add(name);
+    }
+    return [...names].sort((left, right) => left.localeCompare(right));
+  }, [accountGroups, records, groupNamesByCredential]);
+  const groupCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const record of records ?? []) {
+      if (platform && record.platform !== platform) continue;
+      const name = groupNamesByCredential.get(record.id) ?? '__ungrouped__';
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return counts;
+  }, [records, groupNamesByCredential, platform]);
+  const visible = useMemo(() => filterCredentialRecords(
+    records ?? [], platform, query,
+    { group: groupFilter, status: statusFilter, completeness: completenessFilter },
+    groupForRecord,
+  ), [records, platform, query, groupFilter, statusFilter, completenessFilter, groupForRecord]);
+  useEffect(() => {
+    const matching = new Set(visible.map((record) => record.id));
+    setSelected((prior) => {
+      const next = new Set([...prior].filter((id) => matching.has(id)));
+      return next.size === prior.size ? prior : next;
+    });
+  }, [visible]);
   const selectedRecords = visible.filter((record) => selected.has(record.id));
+  const selectedCodex = selectedRecords.filter((record) => record.platform === 'codex');
+  const visibleCodex = visible.filter((record) => record.platform === 'codex');
+  const hasActiveFilters = Boolean(query.trim() || platform || groupFilter !== 'all'
+    || statusFilter !== 'all' || completenessFilter !== 'all');
+  const groupedSections = useMemo(() => {
+    const sections = new Map<string, { name: string | null; records: CredentialRecordSummary[] }>();
+    for (const record of visible) {
+      const key = groupForRecord(record) ?? '__ungrouped__';
+      if (!sections.has(key)) sections.set(key, { name: key === '__ungrouped__' ? null : key, records: [] });
+      sections.get(key)!.records.push(record);
+    }
+    return [...sections.entries()].sort(([left], [right]) => {
+      if (left === '__ungrouped__') return 1;
+      if (right === '__ungrouped__') return -1;
+      return left.localeCompare(right);
+    }).map(([key, value]) => ({ key, ...value }));
+  }, [visible, groupForRecord]);
+  const statusSummary = useMemo(() => {
+    const summary = { normal: 0, offline: 0, banned: 0, unlinked: 0, check_failed: 0 };
+    for (const record of visible) {
+      if (record.accountStatus && record.accountStatus in summary) summary[record.accountStatus] += 1;
+      if (record.lastCheckStatus === 'check_failed') summary.check_failed += 1;
+    }
+    return summary;
+  }, [visible]);
   const allChecked = visible.length > 0 && selectedRecords.length === visible.length;
   const partiallyChecked = selectedRecords.length > 0 && !allChecked;
   useEffect(() => {
@@ -207,6 +499,79 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
   const initialPlatform = platform || defaultPlatform;
   const waitingCount = queue?.queue.filter(needsReloginAction).length ?? 0;
   const pendingCount = queue?.pendingWritebackCount ?? 0;
+  function requestExport(ids: string[], scope: 'selected' | 'filtered' | 'single') {
+    if (!ids.length) { setFeedback({ text: t('credentialVault.export.empty') }); return; }
+    setExportRequest({ ids, scope });
+  }
+
+  async function performExport(method: 'clipboard' | 'file') {
+    if (!exportRequest || exportBusy) return;
+    setExportBusy(true); setFeedback(null);
+    try {
+      const text = await service.exportCredentials({ ids: exportRequest.ids });
+      if (!text) { setExportRequest(null); setFeedback({ text: t('credentialVault.export.empty') }); return; }
+      const count = text.split('\n\n').filter(Boolean).length;
+      if (method === 'clipboard') {
+        await navigator.clipboard.writeText(text);
+        setFeedback({ text: t('credentialVault.export.copied', { count }) });
+      } else {
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url; anchor.download = `credentials-${new Date().toISOString().slice(0, 10)}.txt`;
+        anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setFeedback({ text: t('credentialVault.export.downloaded', { count }) });
+      }
+      if (exportRequest.scope === 'selected') setSelected(new Set());
+      setExportRequest(null);
+    } catch (failure) {
+      setExportRequest(null);
+      setFeedback({
+        text: t('credentialVault.export.actionFailed', { method: t(method === 'clipboard' ? 'credentialVault.export.clipboard' : 'credentialVault.export.file'), error: String(failure) }),
+        error: true,
+      });
+    } finally { setExportBusy(false); }
+  }
+
+  async function checkAccountStatus(ids: string[]) {
+    if (checkBusy || !ids.length) return;
+    setCheckBusy(true); setFeedback(null);
+    try {
+      const summary = await service.checkAccountStatus(ids);
+      setFeedback({ text: t('credentialVault.check.result', {
+        normal: summary.normal, offline: summary.offline, banned: summary.banned,
+        unlinked: summary.unlinked, failed: summary.checkFailed,
+      }) });
+      await refreshRecords();
+    } catch (failure) {
+      setFeedback({ text: credentialError(t, failure, 'credentialVault.error.check'), error: true });
+    } finally { setCheckBusy(false); }
+  }
+
+  function showMoveGroup(records: CredentialRecordSummary[]) {
+    setGroupError(null);
+    setGroupTarget('__ungrouped__');
+    setNewGroupName('');
+    setDialog({ type: 'group', records });
+  }
+
+  async function moveToGroup(records: CredentialRecordSummary[]) {
+    if (groupBusy) return;
+    const target = groupTarget === '__new__' ? newGroupName.trim() : groupTarget === '__ungrouped__' ? null : groupTarget;
+    if (groupTarget === '__new__' && !target) { setGroupError(t('credentialVault.group.nameRequired')); return; }
+    setGroupBusy(true); setGroupError(null);
+    try {
+      const count = await service.moveToGroup(records.map((record) => record.id), target);
+      invalidateCache();
+      await refreshGroups();
+      await refreshRecords();
+      setDialog(null);
+      setFeedback({ text: t('credentialVault.group.moved', { count }) });
+    } catch (failure) {
+      setGroupError(credentialError(t, failure, 'credentialVault.error.group'));
+    } finally { setGroupBusy(false); }
+  }
+
   const closeDialog = () => setDialog(null);
 
   async function queueAction(action: () => Promise<ReloginDaemonSnapshot | void>, onSuccess?: () => void) {
@@ -293,6 +658,65 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
     });
   }
 
+  function resetFilters() {
+    setPlatform('');
+    setQuery('');
+    setGroupFilter('all');
+    setStatusFilter('all');
+    setCompletenessFilter('all');
+    setSelected(new Set());
+  }
+
+  function renderRecordRow(record: CredentialRecordSummary) {
+    const email = maskAccountText(record.email);
+    const groupName = groupForRecord(record);
+    const checkedAt = record.lastCheckedAt ? new Date(record.lastCheckedAt * 1000).toLocaleString() : '';
+    const healthTitle = [record.lastCheckError, checkedAt].filter(Boolean).join(' · ')
+      || (!record.linkedAccountId && record.accountStatus !== 'unlinked' ? t('credentialVault.matchedByEmail') : undefined);
+    return (
+      <tr key={record.id} data-selected={selected.has(record.id) || undefined}>
+        <td><input type="checkbox" checked={selected.has(record.id)} onChange={() => toggleSelection(record.id)}
+          aria-label={t('credentialVault.selectEmail', { email })} /></td>
+        <th scope="row">
+          <div className="credential-email-row">
+            <span className="credential-email" title={email}>{email}</span>
+            {!platform && <span className="credential-pill" data-tone="muted">{credentialPlatformLabel(record.platform)}</span>}
+          </div>
+          {record.accountStatus && <span className="credential-health" data-tone={statusTone[record.accountStatus]} title={healthTitle}>
+            <i />{t(`credentialVault.status.${record.accountStatus}`)}
+          </span>}
+          {record.lastCheckStatus === 'check_failed' && <span className="credential-health" data-tone="warning" title={healthTitle}>
+            <AlertCircle size={12} />{t('credentialVault.check.failedShort')}
+          </span>}
+        </th>
+        <td><span className="credential-pill" data-tone="muted">{groupName ?? t('credentialVault.group.ungroupedLabel')}</span></td>
+        <td>{record.hasPassword ? <span className="credential-pill" data-tone="success">{t('credentialVault.configured')}</span> : <span className="credential-muted">—</span>}</td>
+        <td>{record.hasTotp ? <div className="credential-totp-cell">
+          <button type="button" className="credential-pill credential-pill-button" data-tone="success"
+            aria-label={t('credentialVault.totp.previewFor', { email })}
+            onClick={() => setDialog({ type: 'access', record, guide: false })}>{t('credentialVault.configured')}</button>
+          {record.totpSource === 'mfa_vault' && <small>{t('credentialVault.totp.fromMfa')}</small>}
+        </div> : <span className="credential-muted">—</span>}</td>
+        <td title={t('credentialVault.codeFetcherHint')}>{record.codeFetcherConfigured ?
+          <span className="credential-pill" data-tone="success">{t('credentialVault.fetcherConfigured')}</span> :
+          <span className="credential-muted">—</span>}</td>
+        <td><div className="credential-toolbar credential-row-actions">
+          <button type="button" className="btn btn-secondary credential-action credential-export-button"
+            disabled={exportBusy} title={t('credentialVault.export.row')} aria-label={t('credentialVault.export.row', { email })}
+            onClick={() => requestExport([record.id], 'single')}><Download size={14} /></button>
+          <button type="button" className="btn btn-secondary credential-action credential-relogin-button"
+            disabled={queueBusy} onClick={() => trigger([record])}><Play size={14} />{t('credentialVault.relogin')}</button>
+          <button type="button" className="btn btn-secondary credential-action credential-edit-button"
+            title={t('credentialVault.edit.title')} aria-label={t('credentialVault.edit.title')}
+            onClick={() => setDialog({ type: 'edit', record })}><Pencil size={14} /></button>
+          <button type="button" className="btn credential-action credential-danger-button" onClick={() => showDelete([record])}>
+            <Trash2 size={14} />{t('credentialVault.delete.action')}
+          </button>
+        </div></td>
+      </tr>
+    );
+  }
+
   return (
     <div className="credential-vault">
       <section className="credential-card" aria-labelledby="credential-queue-title">
@@ -335,6 +759,7 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
         {!!queue?.queue.length && <ul className="credential-queue">
           {queue.queue.map((item) => {
             const { active, removable, canGuide } = queueItemControls(item, queue.activeItemId);
+            const smsProgress = active && item.manualHint?.startsWith('SMSBower ') ? item.manualHint : null;
             const linked = item.credentialId ? credentialsById.get(item.credentialId) : undefined;
             const record = linked && linked.platform === item.platform
               && normalizeCredentialEmail(linked.email) === normalizeCredentialEmail(item.email)
@@ -388,7 +813,7 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
                   <AlertCircle size={16} />{t('credentialVault.queue.addFirst')}
                 </div>}
                 {(active || item.status === 'waiting_manual') && <div className="credential-manual-hint">
-                  <AlertCircle size={16} />{t(item.status === 'waiting_logout_all' ? 'credentialVault.queue.logoutHint' :
+                  <AlertCircle size={16} />{smsProgress ?? t(item.status === 'waiting_logout_all' ? 'credentialVault.queue.logoutHint' :
                     active ? 'credentialVault.queue.manualWindow' :
                     canGuide ? 'credentialVault.queue.manualProvider' : 'credentialVault.queue.manualWorkspace')}
                 </div>}
@@ -403,6 +828,8 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
         {feedback.error ? <AlertCircle size={16} /> : <Check size={16} />}{feedback.text}
         <button type="button" className="credential-icon-button" aria-label={t('common.close')} onClick={() => setFeedback(null)}><X size={15} /></button>
       </div>}
+
+      <SmsBowerSettingsCard />
 
       <section className="credential-card" aria-labelledby="credential-list-title">
         <header className="credential-card-header credential-library-header">
@@ -421,7 +848,23 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
             <button type="button" className="btn btn-secondary credential-action" disabled={syncBusy} onClick={() => void syncMfa()}>
               <ShieldCheck size={15} />{t('credentialVault.sync')}
             </button>
+            <button type="button" className="btn btn-secondary credential-action" disabled={exportBusy || selectedRecords.length === 0}
+              title={t('credentialVault.export.selectFirst')}
+              onClick={() => requestExport(selectedRecords.map((record) => record.id), 'selected')}>
+              <Download size={15} />{t('credentialVault.export.selected', { count: selectedRecords.length })}
+            </button>
+            {hasActiveFilters && <button type="button" className="btn btn-secondary credential-action" disabled={exportBusy || visible.length === 0}
+              onClick={() => requestExport(visible.map((record) => record.id), 'filtered')}>
+              <Download size={15} />{t('credentialVault.export.filtered', { count: visible.length })}
+            </button>}
             {selectedRecords.length > 0 && <>
+              <button type="button" className="btn btn-secondary credential-action" onClick={() => showMoveGroup(selectedRecords)}>
+                <FileText size={14} />{t('credentialVault.group.batchMove', { count: selectedRecords.length })}
+              </button>
+              <button type="button" className="btn btn-secondary credential-action" disabled={checkBusy || selectedCodex.length === 0}
+                onClick={() => void checkAccountStatus(selectedCodex.map((record) => record.id))}>
+                <ShieldCheck size={14} />{t('credentialVault.check.selected', { count: selectedCodex.length })}
+              </button>
               <button type="button" className="btn btn-secondary credential-action" disabled={queueBusy}
                 onClick={() => trigger(selectedRecords)}><Play size={14} />{t('credentialVault.batchRelogin', { count: selectedRecords.length })}</button>
               <button type="button" className="btn credential-action credential-danger-button" onClick={() => showDelete(selectedRecords)}>
@@ -436,16 +879,47 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
               {CREDENTIAL_PLATFORMS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               {additionalPlatforms.map((id) => <option key={id} value={id}>{id}</option>)}
             </select>
+            <select className="credential-filter-select" value={groupFilter} aria-label={t('credentialVault.group.filter')}
+              onChange={(event) => setGroupFilter(event.target.value)}>
+              <option value="all">{t('credentialVault.group.all', { count: [...groupCounts.values()].reduce((sum, count) => sum + count, 0) })}</option>
+              <option value="__ungrouped__">{t('credentialVault.group.ungrouped', { count: groupCounts.get('__ungrouped__') ?? 0 })}</option>
+              {availableGroups.map((name) => <option key={name} value={name}>{name} ({groupCounts.get(name) ?? 0})</option>)}
+            </select>
+            <select className="credential-filter-select" value={statusFilter} aria-label={t('credentialVault.statusFilter')}
+              onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="all">{t('credentialVault.status.all')}</option>
+              {(['normal', 'offline', 'banned', 'unlinked'] as const).map((status) =>
+                <option key={status} value={status}>{t(`credentialVault.status.${status}`)}</option>)}
+            </select>
+            <select className="credential-filter-select" value={completenessFilter} aria-label={t('credentialVault.completeness.filter')}
+              onChange={(event) => setCompletenessFilter(event.target.value)}>
+              <option value="all">{t('credentialVault.completeness.all')}</option>
+              <option value="totp">{t('credentialVault.completeness.totp')}</option>
+              <option value="no_totp">{t('credentialVault.completeness.noTotp')}</option>
+              <option value="missing_password">{t('credentialVault.completeness.missingPassword')}</option>
+            </select>
             <label className="credential-search">
               <Search size={15} />
               <input type="search" placeholder={t('credentialVault.search')} aria-label={t('credentialVault.search')}
-                value={query} onChange={(event) => {
-                  const next = event.target.value;
-                  setQuery(next);
-                  const filtering = new Set(filterCredentialRecords(records ?? [], platform, next).map(({ id }) => id));
-                  setSelected((prior) => new Set([...prior].filter((id) => filtering.has(id))));
-                }} />
+                value={query} onChange={(event) => setQuery(event.target.value)} />
             </label>
+            <button type="button" className="btn btn-secondary credential-action" onClick={resetFilters}>
+              {t('credentialVault.filters.reset')}
+            </button>
+            <button type="button" className="btn btn-secondary credential-action" onClick={() => setDisplayMode(displayMode === 'flat' ? 'grouped' : 'flat')}>
+              {displayMode === 'flat' ? t('credentialVault.view.grouped') : t('credentialVault.view.flat')}
+            </button>
+            {hasActiveFilters && <button type="button" className="btn btn-secondary credential-action" disabled={checkBusy || visibleCodex.length === 0}
+              onClick={() => void checkAccountStatus(visibleCodex.map((record) => record.id))}>
+              <ShieldCheck size={14} />{t('credentialVault.check.filtered', { count: visibleCodex.length })}
+            </button>}
+          </div>
+          <div className="credential-status-summary" aria-label={t('credentialVault.check.summary')}>
+            {(['normal', 'offline', 'banned', 'unlinked'] as const).map((status) =>
+              <span key={status} className="credential-pill" data-tone={statusTone[status]}>
+                {t(`credentialVault.status.${status}`)} {statusSummary[status]}
+              </span>)}
+            <span className="credential-pill" data-tone="warning">{t('credentialVault.check.failedShort')} {statusSummary.check_failed}</span>
           </div>
         </header>
 
@@ -460,61 +934,39 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
                 checked={allChecked} disabled={!visible.length}
                 onChange={() => setSelected(allChecked ? new Set() : new Set(visible.map(({ id }) => id)))} /></th>
               <th scope="col">{t('credentialVault.email')}</th>
+              <th scope="col">{t('credentialVault.group.column')}</th>
               <th scope="col">{t('credentialVault.password')}</th>
               <th scope="col">{t('credentialVault.totp.title')}</th>
               <th scope="col" title={t('credentialVault.codeFetcherHint')}>{t('credentialVault.codeFetcher')}</th>
               <th scope="col">{t('credentialVault.actions')}</th>
             </tr></thead>
             <tbody>
-              {visible.map((record) => {
-                const email = maskAccountText(record.email);
-                return (
-                  <tr key={record.id} data-selected={selected.has(record.id) || undefined}>
-                    <td><input type="checkbox" checked={selected.has(record.id)} onChange={() => toggleSelection(record.id)}
-                      aria-label={t('credentialVault.selectEmail', { email })} /></td>
-                    <th scope="row">
-                      <div className="credential-email-row">
-                        <span className="credential-email" title={email}>{email}</span>
-                        {!platform && <span className="credential-pill" data-tone="muted">{credentialPlatformLabel(record.platform)}</span>}
-                      </div>
-                      {record.accountStatus && <span className="credential-health" data-tone={statusTone[record.accountStatus]}
-                        title={!record.linkedAccountId && record.accountStatus !== 'unlinked' ? t('credentialVault.matchedByEmail') : undefined}>
-                        <i />{t(`credentialVault.status.${record.accountStatus}`)}
-                      </span>}
-                    </th>
-                    <td>{record.hasPassword ? <span className="credential-pill" data-tone="success">{t('credentialVault.configured')}</span> : <span className="credential-muted">—</span>}</td>
-                    <td>{record.hasTotp ? <div className="credential-totp-cell">
-                      <button type="button" className="credential-pill credential-pill-button" data-tone="success"
-                        aria-label={t('credentialVault.totp.previewFor', { email })}
-                        onClick={() => setDialog({ type: 'access', record, guide: false })}>{t('credentialVault.configured')}</button>
-                      {record.totpSource === 'mfa_vault' && <small>{t('credentialVault.totp.fromMfa')}</small>}
-                    </div> : <span className="credential-muted">—</span>}</td>
-                    <td title={t('credentialVault.codeFetcherHint')}>{record.codeFetcherConfigured ?
-                      <span className="credential-pill" data-tone="success">{t('credentialVault.fetcherConfigured')}</span> :
-                      <span className="credential-muted">—</span>}</td>
-                    <td><div className="credential-toolbar credential-row-actions">
-                      {record.platform === 'codex' && <button type="button"
-                        className="btn btn-secondary credential-action credential-logout" disabled={queueBusy}
-                        onClick={() => void queueAction(() => service.triggerLogoutThenRelogin(record.id),
-                          () => setFeedback({ text: t('credentialVault.queue.requested', { count: 1 }) }))}>
-                        <LogOut size={14} />{t('credentialVault.logoutThenRelogin')}
-                      </button>}
-                      <button type="button" className="btn btn-secondary credential-action credential-relogin-button"
-                        disabled={queueBusy} onClick={() => trigger([record])}><Play size={14} />{t('credentialVault.relogin')}</button>
-                      <button type="button" className="btn btn-secondary credential-action credential-edit-button"
-                        title={t('credentialVault.edit.title')} aria-label={t('credentialVault.edit.title')}
-                        onClick={() => setDialog({ type: 'edit', record })}><Pencil size={14} /></button>
-                      <button type="button" className="btn credential-action credential-danger-button" onClick={() => showDelete([record])}>
-                        <Trash2 size={14} />{t('credentialVault.delete.action')}
+              {displayMode === 'flat' && visible.map(renderRecordRow)}
+              {displayMode === 'grouped' && groupedSections.map((section) => {
+                const isCollapsed = collapsedGroups.has(section.key);
+                const label = section.name ?? t('credentialVault.group.ungroupedLabel');
+                return <Fragment key={section.key}>
+                  <tr className="credential-group-row">
+                    <td colSpan={7}>
+                      <button type="button" className="credential-group-toggle" aria-expanded={!isCollapsed}
+                        onClick={() => setCollapsedGroups((prior) => {
+                          const next = new Set(prior);
+                          if (next.has(section.key)) next.delete(section.key);
+                          else next.add(section.key);
+                          return next;
+                        })}>
+                        {isCollapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+                        <strong>{label}</strong><span className="credential-muted">({section.records.length})</span>
                       </button>
-                    </div></td>
+                    </td>
                   </tr>
-                );
+                  {!isCollapsed && section.records.map(renderRecordRow)}
+                </Fragment>;
               })}
-              {visible.length === 0 && <tr><td colSpan={6}>
+              {visible.length === 0 && <tr><td colSpan={7}>
                 <div className="credential-empty">
                   {t(!records ? recordsError ? 'credentialVault.error.list' : 'common.loading' :
-                    records.length > 0 || query.trim() ? 'credentialVault.noMatches' : 'credentialVault.empty')}
+                    records.length > 0 || hasActiveFilters ? 'credentialVault.noMatches' : 'credentialVault.empty')}
                 </div>
               </td></tr>}
             </tbody>
@@ -527,9 +979,12 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
         accounts={accounts} maskAccountText={maskAccountText} onClose={closeDialog}
         onSave={async (input) => { await service.upsert(input); await refreshRecords(); if (dialog.email) await queueAction(service.scanNow); }} />}
       {dialog?.type === 'import' && <CredentialBatchImportModal initialPlatform={initialPlatform} onClose={closeDialog}
-        onImport={async (target, text) => {
-          const result = await service.batchImport(target, text);
+        onImport={async (target, text, options) => {
+          const result = await service.batchImport(target, text, options);
           await refreshRecords();
+          if (options.autoRelogin) {
+            try { setQueue(await service.getQueueState()); } catch { /* The live queue event refreshes state. */ }
+          }
           return result;
         }} />}
       {dialog?.type === 'access' && <CredentialAccessDialog key={dialog.record.id} record={dialog.record}
@@ -543,6 +998,44 @@ export function CredentialVaultPanel({ defaultPlatform, maskAccountText, account
         <p>{dialog.records.length === 1 ? t('credentialVault.delete.confirmOne', { email: maskAccountText(dialog.records[0].email) }) :
           t('credentialVault.delete.confirmMany', { count: dialog.records.length })}</p>
         {deleteError && <div className="credential-row-error" role="alert">{deleteError}</div>}
+      </CredentialDialog>}
+      {exportRequest && <CredentialDialog title={t('credentialVault.export.chooseTitle')} busy={exportBusy}
+        onClose={() => { if (!exportBusy) setExportRequest(null); }} footer={<>
+          <button type="button" className="btn btn-secondary" disabled={exportBusy} onClick={() => setExportRequest(null)}>{t('common.cancel')}</button>
+          <button type="button" className="btn btn-secondary" disabled={exportBusy} onClick={() => void performExport('clipboard')}>
+            <Copy size={15} />{t('credentialVault.export.clipboard')}
+          </button>
+          <button type="button" className="btn btn-primary" disabled={exportBusy} onClick={() => void performExport('file')}>
+            <Download size={15} />{t('credentialVault.export.file')}
+          </button>
+        </>}>
+        <p>{t(exportRequest.scope === 'filtered' ? 'credentialVault.export.confirmFiltered'
+          : exportRequest.scope === 'selected' ? 'credentialVault.export.confirmSelected' : 'credentialVault.export.confirmSingle',
+          { count: exportRequest.ids.length })}</p>
+        <p className="credential-muted">{t('credentialVault.export.formatHint')}</p>
+        <p className="credential-muted">{t('credentialVault.export.methodHint')}</p>
+      </CredentialDialog>}
+      {dialog?.type === 'group' && <CredentialDialog title={t('credentialVault.group.moveTitle')} busy={groupBusy}
+        onClose={() => { if (!groupBusy) closeDialog(); }} footer={<>
+          <button type="button" className="btn btn-secondary" disabled={groupBusy} onClick={closeDialog}>{t('common.cancel')}</button>
+          <button type="button" className="btn btn-primary" disabled={groupBusy} onClick={() => void moveToGroup(dialog.records)}>
+            {t('credentialVault.group.moveAction')}
+          </button>
+        </>}>
+        <p>{t('credentialVault.group.moveHint', { count: dialog.records.length })}</p>
+        <label className="credential-settings-field">
+          <span>{t('credentialVault.group.target')}</span>
+          <select value={groupTarget} disabled={groupBusy} onChange={(event) => setGroupTarget(event.target.value)}>
+            <option value="__ungrouped__">{t('credentialVault.group.ungroupedLabel')}</option>
+            {availableGroups.map((name) => <option key={name} value={name}>{name}</option>)}
+            <option value="__new__">{t('credentialVault.group.newGroup')}</option>
+          </select>
+        </label>
+        {groupTarget === '__new__' && <label className="credential-settings-field">
+          <span>{t('credentialVault.group.newGroup')}</span>
+          <input value={newGroupName} disabled={groupBusy} maxLength={80} autoFocus onChange={(event) => setNewGroupName(event.target.value)} />
+        </label>}
+        {groupError && <div className="credential-row-error" role="alert">{groupError}</div>}
       </CredentialDialog>}
     </div>
   );

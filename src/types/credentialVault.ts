@@ -1,5 +1,22 @@
 export type CredentialTotpSource = 'vault' | 'mfa_vault' | 'none';
-export type CredentialAccountStatus = 'normal' | 'offline' | 'unlinked';
+export type CredentialAccountStatus = 'normal' | 'offline' | 'unlinked' | 'banned';
+export type CredentialCheckStatus = 'normal' | 'offline' | 'unlinked' | 'banned' | 'check_failed';
+
+export interface CredentialCheckItem {
+  credentialId: string;
+  accountId: string | null;
+  status: CredentialCheckStatus;
+  message: string | null;
+}
+
+export interface CredentialCheckSummary {
+  normal: number;
+  offline: number;
+  banned: number;
+  unlinked: number;
+  checkFailed: number;
+  results: CredentialCheckItem[];
+}
 
 export interface CredentialRecordSummary {
   id: string;
@@ -12,12 +29,16 @@ export interface CredentialRecordSummary {
   codeFetcherConfigured: boolean;
   codeFetcherType: string | null;
   remark: string | null;
+  targetGroupName: string | null;
   lastReloginAt: number | null;
   lastReloginStatus: ReloginQueueStatus | null;
   lastReloginError: string | null;
   createdAt: number;
   updatedAt: number;
   accountStatus: CredentialAccountStatus | null;
+  lastCheckStatus: CredentialCheckStatus | null;
+  lastCheckError: string | null;
+  lastCheckedAt: number | null;
 }
 
 export interface CredentialUpsertInput {
@@ -25,6 +46,7 @@ export interface CredentialUpsertInput {
   platform: string;
   email: string;
   linkedAccountId?: string;
+  targetGroupName?: string;
   password?: string;
   totpSecret?: string;
   remark?: string;
@@ -35,10 +57,16 @@ export interface CredentialImportError {
   reason: string;
 }
 
+export interface CredentialBatchImportOptions {
+  targetGroupName?: string;
+  autoRelogin?: boolean;
+}
+
 export interface CredentialBatchImportResult {
   imported: number;
   updated: number;
   skipped: number;
+  credentialIds: string[];
   errors: CredentialImportError[];
 }
 
@@ -82,6 +110,21 @@ export interface ReloginQueueItem {
   enqueuedAt: number;
   updatedAt: number;
   lastError: string | null;
+}
+
+export interface SmsBowerOptions {
+  countries: { id: string; name: string; callingCode: string }[];
+  services: { code: string; name: string }[];
+}
+
+export interface SmsBowerSettings {
+  enabled: boolean;
+  hasApiKey: boolean;
+  baseUrl: string;
+  maxPrice: number;
+  service: string;
+  country: string;
+  countryCallingCode: string;
 }
 
 export interface ReloginDaemonSnapshot {

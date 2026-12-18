@@ -27,6 +27,13 @@ test('all vault and queue calls use the Rust command names and camelCase argumen
   await service.syncFromMfa('codex');
   await service.getTotpCode('id');
   await service.copySecret('id', 'password');
+  await service.exportCredentials({ ids: ['id'] });
+  await service.exportCredentials({ platform: 'codex', query: 'alice' });
+  await service.checkAccountStatus(['id']);
+  await service.moveToGroup(['id'], 'Work');
+  await service.getSmsBowerSettings();
+  await service.getSmsBowerOptions();
+  await service.setSmsBowerSettings({ enabled: true, baseUrl: 'https://smsbower.app', service: 'dr', country: '法国', maxPrice: 0.37, clearApiKey: true });
   await service.getQueueState();
   await service.setDaemonEnabled(false);
   await service.scanNow();
@@ -45,6 +52,13 @@ test('all vault and queue calls use the Rust command names and camelCase argumen
     ['credential_vault_sync_from_mfa', { platform: 'codex' }],
     ['credential_vault_get_totp_code', { id: 'id' }],
     ['credential_vault_copy_secret', { id: 'id', field: 'password' }],
+    ['credential_vault_export_credentials', { ids: ['id'] }],
+    ['credential_vault_export_credentials', { platform: 'codex', query: 'alice' }],
+    ['credential_vault_check_account_status', { ids: ['id'] }],
+    ['credential_vault_move_to_group', { ids: ['id'], groupName: 'Work' }],
+    ['credential_vault_get_smsbower', {}],
+    ['credential_vault_get_smsbower_options', {}],
+    ['credential_vault_set_smsbower', { enabled: true, baseUrl: 'https://smsbower.app', service: 'dr', country: '法国', maxPrice: 0.37, clearApiKey: true }],
     ['relogin_queue_get_state', {}],
     ['relogin_queue_set_daemon_enabled', { enabled: false }],
     ['relogin_queue_scan_now', {}],

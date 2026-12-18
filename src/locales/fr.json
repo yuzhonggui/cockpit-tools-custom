@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "Bloqué",
+      "all": "Tous les états"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "Groupe de destination",
+      "noGroup": "Sans groupe",
+      "newGroup": "Nouveau groupe…",
+      "groupName": "Nom du nouveau groupe",
+      "groupNamePlaceholder": "Saisissez le nom du nouveau groupe",
+      "groupNameRequired": "Saisissez le nom du nouveau groupe.",
+      "groupLoadFailed": "Impossible de charger les groupes. Vous pouvez saisir le nom d’un groupe existant.",
+      "autoRelogin": "Connexion automatique après l’importation"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "Impossible de vérifier l’état des comptes.",
+      "group": "Impossible de déplacer les identifiants vers le groupe."
+    },
+    "smsbower": {
+      "title": "Vérification automatique avec SMSBower",
+      "hint": "Si cette option est activée, la vérification téléphonique demande automatiquement un numéro américain et lit le code reçu par SMS. La clé API est chiffrée dans le coffre local. Elle n’est jamais affichée ni consignée dans les journaux.",
+      "enabled": "Activée",
+      "disabled": "Désactivée",
+      "enable": "Activer la vérification automatique",
+      "disable": "Désactiver la vérification automatique",
+      "apiKey": "Clé API",
+      "apiKeyPlaceholder": "Coller la clé API SMSBower",
+      "keyStored": "Clé enregistrée. Laisser vide pour la conserver",
+      "baseUrl": "URL de l’API",
+      "service": "Service",
+      "country": "Pays",
+      "usa": "États-Unis",
+      "maxPrice": "Prix maximal",
+      "toggle": "Réduire ou développer les paramètres SMSBower",
+      "customCode": "Code de service personnalisé",
+      "customCountryHint": "Autre pays",
+      "customPrice": "Prix personnalisé",
+      "save": "Enregistrer les paramètres",
+      "clearKey": "Effacer la clé API",
+      "clearConfirm": "Effacer la clé API SMSBower enregistrée ?",
+      "saved": "Paramètres SMSBower enregistrés",
+      "cleared": "Clé API SMSBower effacée",
+      "saveFailed": "Impossible d’enregistrer les paramètres SMSBower",
+      "invalid": "Indiquez un service et un pays valides ainsi qu’un prix maximal supérieur à zéro"
+    },
+    "export": {
+      "selected": "Exporter la sélection ({{count}})",
+      "filtered": "Exporter les résultats filtrés ({{count}})",
+      "row": "Exporter l’identifiant",
+      "copied": "Identifiants copiés : {{count}}",
+      "downloaded": "Identifiants téléchargés : {{count}}",
+      "empty": "Aucun identifiant à exporter",
+      "failed": "Échec de l’exportation des identifiants",
+      "selectFirst": "Sélectionnez d’abord les identifiants à exporter. Utilisez le bouton dédié pour les résultats filtrés.",
+      "actionFailed": "Échec de l’opération « {{method}} » : {{error}}",
+      "chooseTitle": "Choisir le mode d’exportation",
+      "clipboard": "Copier dans le presse-papiers",
+      "file": "Enregistrer dans un fichier .txt",
+      "confirmSelected": "Seuls les {{count}} identifiants sélectionnés seront exportés.",
+      "confirmFiltered": "Les {{count}} identifiants du filtre actuel seront exportés, y compris ceux qui ne sont pas sélectionnés. Confirmez la portée de l’exportation.",
+      "confirmSingle": "Cet identifiant sera exporté.",
+      "formatHint": "Compte, mot de passe et 2FA sur des lignes distinctes, avec une ligne vide entre les entrées.",
+      "methodHint": "Choisissez de copier dans le presse-papiers ou d’enregistrer dans un fichier .txt."
+    },
+    "group": {
+      "filter": "Filtrer par groupe",
+      "all": "Tous les groupes ({{count}})",
+      "ungrouped": "Sans groupe ({{count}})",
+      "ungroupedLabel": "Sans groupe",
+      "column": "Groupe",
+      "batchMove": "Déplacer vers un groupe ({{count}})",
+      "moveTitle": "Déplacer vers un groupe",
+      "moveHint": "Les {{count}} identifiants seront déplacés vers le groupe sélectionné. Les comptes Codex locaux associés seront également mis à jour.",
+      "target": "Groupe de destination",
+      "moveAction": "Déplacer",
+      "newGroup": "Nouveau groupe…",
+      "moved": "Identifiants déplacés : {{count}}",
+      "nameRequired": "Saisissez le nom du nouveau groupe"
+    },
+    "check": {
+      "selected": "Vérifier les blocages ({{count}})",
+      "filtered": "Vérifier les résultats filtrés ({{count}})",
+      "result": "Vérification terminée : actifs {{normal}} · déconnectés {{offline}} · bloqués {{banned}} · non associés {{unlinked}} · échecs {{failed}}",
+      "summary": "Résumé de l’état des comptes",
+      "failedShort": "Échec de la vérification"
+    },
+    "filters": {
+      "reset": "Réinitialiser les filtres"
+    },
+    "statusFilter": "Filtrer par état du compte",
+    "completeness": {
+      "filter": "Filtrer selon les informations de connexion disponibles",
+      "all": "Tous les niveaux de complétude",
+      "totp": "2FA configurée",
+      "noTotp": "2FA manquante",
+      "missingPassword": "Mot de passe manquant"
+    },
+    "view": {
+      "grouped": "Vue groupée",
+      "flat": "Vue non groupée"
     }
   },
   "reloginHelper": {

@@ -11302,7 +11302,9 @@
       "paused_no_credential": "$t(credentialVault.status.paused_no_credential, {\"lng\":\"en\"})",
       "normal": "$t(credentialVault.status.normal, {\"lng\":\"en\"})",
       "offline": "$t(credentialVault.status.offline, {\"lng\":\"en\"})",
-      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})"
+      "unlinked": "$t(credentialVault.status.unlinked, {\"lng\":\"en\"})",
+      "banned": "정지됨",
+      "all": "모든 상태"
     },
     "edit": {
       "title": "$t(credentialVault.edit.title, {\"lng\":\"en\"})",
@@ -11335,7 +11337,15 @@
       "errors": "$t(credentialVault.import.errors, {\"lng\":\"en\"})",
       "errors_one": "$t(credentialVault.import.errors_one, {\"lng\":\"en\"})",
       "errors_other": "$t(credentialVault.import.errors_other, {\"lng\":\"en\"})",
-      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})"
+      "lineError": "$t(credentialVault.import.lineError, {\"lng\":\"en\"})",
+      "targetGroup": "대상 그룹",
+      "noGroup": "그룹 없음",
+      "newGroup": "새 그룹…",
+      "groupName": "새 그룹 이름",
+      "groupNamePlaceholder": "새 그룹 이름을 입력하세요",
+      "groupNameRequired": "새 그룹 이름을 입력하세요.",
+      "groupLoadFailed": "그룹을 불러오지 못했습니다. 기존 그룹 이름을 입력할 수 있습니다.",
+      "autoRelogin": "가져온 후 자동 로그인"
     },
     "totp": {
       "title": "$t(credentialVault.totp.title, {\"lng\":\"en\"})",
@@ -11402,7 +11412,92 @@
       "delete": "$t(credentialVault.error.delete, {\"lng\":\"en\"})",
       "list": "$t(credentialVault.error.list, {\"lng\":\"en\"})",
       "queueRead": "$t(credentialVault.error.queueRead, {\"lng\":\"en\"})",
-      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})"
+      "queueAction": "$t(credentialVault.error.queueAction, {\"lng\":\"en\"})",
+      "check": "계정 상태를 일괄 확인하지 못했습니다.",
+      "group": "자격 증명을 그룹으로 이동하지 못했습니다."
+    },
+    "smsbower": {
+      "title": "SMSBower 자동 인증",
+      "hint": "이 기능을 켜면 전화번호 인증 시 미국 번호를 자동으로 발급받고 SMS 인증 코드를 읽습니다. API 키는 로컬 자격 증명 보관함에 암호화되어 저장되며 화면에 표시되거나 로그에 기록되지 않습니다.",
+      "enabled": "사용 중",
+      "disabled": "사용 안 함",
+      "enable": "자동 인증 켜기",
+      "disable": "자동 인증 끄기",
+      "apiKey": "API 키",
+      "apiKeyPlaceholder": "SMSBower API 키 붙여넣기",
+      "keyStored": "저장됨. 비워 두면 기존 키가 유지됩니다",
+      "baseUrl": "API 주소",
+      "service": "서비스",
+      "country": "국가",
+      "usa": "미국",
+      "maxPrice": "최대 가격",
+      "toggle": "SMSBower 설정 접기 또는 펼치기",
+      "customCode": "사용자 지정 서비스 코드",
+      "customCountryHint": "국가 직접 지정",
+      "customPrice": "가격 직접 지정",
+      "save": "설정 저장",
+      "clearKey": "API 키 삭제",
+      "clearConfirm": "저장된 SMSBower API 키를 삭제할까요?",
+      "saved": "SMSBower 설정을 저장했습니다",
+      "cleared": "SMSBower API 키를 삭제했습니다",
+      "saveFailed": "SMSBower 설정을 저장하지 못했습니다",
+      "invalid": "유효한 서비스와 국가를 지정하고 최대 가격에 0보다 큰 값을 입력하세요"
+    },
+    "export": {
+      "selected": "선택 항목 내보내기({{count}}개)",
+      "filtered": "필터 결과 내보내기({{count}}개)",
+      "row": "자격 증명 내보내기",
+      "copied": "자격 증명 {{count}}개를 복사했습니다",
+      "downloaded": "자격 증명 {{count}}개를 다운로드했습니다",
+      "empty": "내보낼 자격 증명이 없습니다",
+      "failed": "자격 증명을 내보내지 못했습니다",
+      "selectFirst": "내보낼 자격 증명을 먼저 선택하세요. 필터 결과는 별도 버튼으로 내보낼 수 있습니다.",
+      "actionFailed": "{{method}} 실패: {{error}}",
+      "chooseTitle": "내보내기 방식 선택",
+      "clipboard": "클립보드에 복사",
+      "file": ".txt 파일로 저장",
+      "confirmSelected": "선택한 자격 증명 {{count}}개만 내보냅니다.",
+      "confirmFiltered": "선택하지 않은 항목을 포함하여 현재 필터 결과 {{count}}개를 모두 내보냅니다. 내보내기 범위를 확인하세요.",
+      "confirmSingle": "이 자격 증명을 내보냅니다.",
+      "formatHint": "계정, 비밀번호, 2FA를 한 줄씩 표시하고 각 레코드 사이에 빈 줄을 넣습니다.",
+      "methodHint": "클립보드에 복사하거나 .txt 파일로 저장하세요."
+    },
+    "group": {
+      "filter": "그룹별 필터링",
+      "all": "모든 그룹({{count}}개)",
+      "ungrouped": "그룹 없음 ({{count}})",
+      "ungroupedLabel": "그룹 없음",
+      "column": "그룹",
+      "batchMove": "그룹으로 이동 ({{count}})",
+      "moveTitle": "그룹으로 이동",
+      "moveHint": "자격 증명 {{count}}개를 선택한 그룹으로 이동합니다. 연결된 로컬 Codex 계정도 함께 업데이트됩니다.",
+      "target": "대상 그룹",
+      "moveAction": "이동",
+      "newGroup": "새 그룹…",
+      "moved": "자격 증명 {{count}}개를 이동했습니다",
+      "nameRequired": "새 그룹 이름을 입력하세요"
+    },
+    "check": {
+      "selected": "계정 정지 여부 확인({{count}}개)",
+      "filtered": "필터 결과 확인({{count}}개)",
+      "result": "확인 완료: 정상 {{normal}} · 로그아웃 {{offline}} · 정지 {{banned}} · 연결 안 됨 {{unlinked}} · 확인 실패 {{failed}}",
+      "summary": "계정 상태 요약",
+      "failedShort": "확인 실패"
+    },
+    "filters": {
+      "reset": "필터 초기화"
+    },
+    "statusFilter": "계정 상태별 필터링",
+    "completeness": {
+      "filter": "자격 증명 설정 여부로 필터링",
+      "all": "모든 설정 상태",
+      "totp": "2FA 설정됨",
+      "noTotp": "2FA 미설정",
+      "missingPassword": "비밀번호 없음"
+    },
+    "view": {
+      "grouped": "그룹별 보기",
+      "flat": "목록 보기"
     }
   },
   "reloginHelper": {

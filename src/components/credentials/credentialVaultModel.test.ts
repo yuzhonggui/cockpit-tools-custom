@@ -9,17 +9,25 @@ import {
 const record: CredentialRecordSummary = {
   id: 'credential-1', platform: 'codex', email: '  Alice@Example.com ', linkedAccountId: 'account-1',
   hasPassword: true, hasTotp: true, totpSource: 'mfa_vault', codeFetcherConfigured: false,
+  targetGroupName: null,
   codeFetcherType: null, remark: 'existing', lastReloginAt: null, lastReloginStatus: null,
   lastReloginError: null, createdAt: 1, updatedAt: 1, accountStatus: 'normal',
+  lastCheckStatus: 'normal', lastCheckError: null, lastCheckedAt: null,
 };
 
-test('platform and case-insensitive email filtering combine without including other fields', () => {
+test('platform, keyword, group, status and completeness filters compose', () => {
   const records = [record, { ...record, id: '2', platform: 'zed' },
-    { ...record, id: '3', email: 'bob@example.com', remark: 'Alice' }];
-  assert.deepEqual(filterCredentialRecords(records, '', ' ALICE ').map(({ id }) => id), ['credential-1', '2']);
-  assert.deepEqual(filterCredentialRecords(records, 'codex', ' ALICE ').map(({ id }) => id), ['credential-1']);
-  assert.equal(filterCredentialRecords(records, 'codex', 'existing').length, 0);
-  assert.equal(filterCredentialRecords(records, '', '').length, 3);
+    { ...record, id: '3', email: 'bob@example.com', remark: 'Alice', targetGroupName: '工作组' },
+    { ...record, id: '4', email: 'carol@example.com', targetGroupName: '工作组', accountStatus: 'banned' as const,
+      hasTotp: false, hasPassword: false, lastCheckStatus: 'check_failed' as const }];
+  assert.deepEqual(filterCredentialRecords(records, '', ' ALICE ').map(({ id }) => id), ['credential-1', '2', '3']);
+  assert.deepEqual(filterCredentialRecords(records, 'codex', ' ALICE ').map(({ id }) => id), ['credential-1', '3']);
+  assert.deepEqual(filterCredentialRecords(records, '', 'existing').map(({ id }) => id), ['credential-1', '2', '4']);
+  assert.deepEqual(filterCredentialRecords(records, '', '工作组').map(({ id }) => id), ['3', '4']);
+  assert.deepEqual(filterCredentialRecords(records, '', '', { group: '工作组', status: 'banned' }).map(({ id }) => id), ['4']);
+  assert.deepEqual(filterCredentialRecords(records, '', '', { group: '__ungrouped__', completeness: 'totp' }).map(({ id }) => id), ['credential-1', '2']);
+  assert.deepEqual(filterCredentialRecords(records, '', '', { completeness: 'missing_password' }).map(({ id }) => id), ['4']);
+  assert.equal(filterCredentialRecords(records, '', '', { completeness: 'no_totp' }).length, 1);
 });
 
 test('credential edits omit untouched values and send explicit clears only when requested', () => {
