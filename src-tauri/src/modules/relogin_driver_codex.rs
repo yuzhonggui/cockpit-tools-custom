@@ -16,7 +16,7 @@ use super::{
     relogin_queue::{self, ReloginQueueItem},
 };
 
-const WINDOW_LABEL: &str = "credential-relogin-codex";
+pub(crate) const WINDOW_LABEL: &str = "credential-relogin-codex";
 pub(crate) const HELPER_WINDOW_LABEL: &str = "credential-relogin-helper";
 const MANUAL_HINT: &str = "请在打开的登录窗口完成登录，授权后将自动回写新令牌。";
 const AUTO_HINT: &str = "正在后台自动完成登录；遇到验证、选择工作区或未知页面时会自动弹出窗口交由人工处理。";
@@ -67,6 +67,7 @@ fn helper_position(
 
 fn open_helper_window(app: &AppHandle, guided: bool, visible: bool) -> Result<(), tauri::Error> {
     let Some(login) = app.get_webview_window(WINDOW_LABEL) else {
+        close_helper_window(app);
         return Ok(());
     };
     let width = if guided { 860.0 } else { 640.0 };
@@ -113,6 +114,10 @@ fn open_helper_window(app: &AppHandle, guided: bool, visible: bool) -> Result<()
     } else {
         helper.center()?;
     }
+    if app.get_webview_window(WINDOW_LABEL).is_none() {
+        close_helper_window(app);
+        return Ok(());
+    }
     if visible {
         helper.show()
     } else {
@@ -120,10 +125,10 @@ fn open_helper_window(app: &AppHandle, guided: bool, visible: bool) -> Result<()
     }
 }
 
-fn close_helper_window(app: &AppHandle) {
+pub(crate) fn close_helper_window(app: &AppHandle) {
     if let Some(helper) = app.get_webview_window(HELPER_WINDOW_LABEL) {
+        let _ = helper.hide();
         if helper.destroy().is_err() {
-            let _ = helper.hide();
             crate::modules::logger::log_warn("Codex OAuth helper destroy failed");
         }
     }
@@ -159,9 +164,10 @@ pub(super) async fn focus_window(app: &AppHandle) -> Result<(), String> {
 }
 
 fn focus_on_ui(app: &AppHandle) -> Result<(), String> {
-    let window = app
-        .get_webview_window(WINDOW_LABEL)
-        .ok_or("当前没有重登窗口")?;
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        close_helper_window(app);
+        return Err("当前没有重登窗口".into());
+    };
     if let Some(helper) = app.get_webview_window(HELPER_WINDOW_LABEL) {
         if helper.is_minimized().unwrap_or(false) {
             let _ = helper.unminimize();
@@ -228,6 +234,10 @@ async fn logout_step(
         return Err("重登已取消");
     }
     Ok(())
+}
+
+fn should_close_session_windows(current_login_id: Option<&str>, session_login_id: &str) -> bool {
+    current_login_id.is_none() || current_login_id == Some(session_login_id)
 }
 
 async fn close_windows(app: &AppHandle) -> Result<(), String> {
@@ -370,10 +380,13 @@ pub(super) async fn run(
         (future.await.unwrap_or(Err("等待登录回调超时")), secrets)
     };
     let login_id = login.login_id.clone();
-    // Release asynchronous work before checking ownership. Cancellation still
-    // releases this login's own lease, but never touches a successor's rental.
+    let current_login = codex_oauth::current_relogin_login_id();
     let owns_session = !cancel.is_cancelled() && relogin_queue::owns_driver(&item.id)
-        && codex_oauth::current_relogin_login_id().as_deref() == Some(login_id.as_str());
+        && current_login.as_deref() == Some(login_id.as_str());
+    // Cancellation can clear the login ID before SMS settlement starts.
+    if should_close_session_windows(current_login.as_deref(), &login_id) {
+        let _ = close_windows(app).await;
+    }
     let rental = AUTO_FILL.lock().ok().and_then(|mut guard| {
         let state = guard.as_mut()?;
         if state.sms_owner.as_deref() != Some(login_id.as_str()) || state.sms_settled
@@ -410,14 +423,8 @@ pub(super) async fn run(
             Err(error) => crate::modules::logger::log_warn(&format!("Codex relogin 无法读取 SMSBower 配置以结算号码: {error}")),
         }
     }
-    if owns_session {
-        let _ = close_windows(app).await;
-        clear_auto_fill_if_owner(&login_id);
-        let _ = codex_oauth::cancel_oauth_flow_for(Some(&login_id));
-    } else {
-        clear_auto_fill_if_owner(&login_id);
-        let _ = codex_oauth::cancel_oauth_flow_for(Some(&login_id));
-    }
+    clear_auto_fill_if_owner(&login_id);
+    let _ = codex_oauth::cancel_oauth_flow_for(Some(&login_id));
     match outcome {
         Ok(completion) => {
             let tokens = PendingTokens {
@@ -1675,6 +1682,13 @@ async fn only_confirmation_continues_logout() {
     assert_eq!(wait().await, Err("安全设置窗口已关闭"));
     cancel.cancel();
     assert_eq!(wait().await, Err("重登已取消"));
+}
+
+#[test]
+fn session_cleanup_closes_cancelled_or_current_windows_but_spares_successors() {
+    assert!(should_close_session_windows(None, "current"));
+    assert!(should_close_session_windows(Some("current"), "current"));
+    assert!(!should_close_session_windows(Some("newer"), "current"));
 }
 
 #[test]

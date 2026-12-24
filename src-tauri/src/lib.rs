@@ -789,7 +789,14 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            WindowEvent::Destroyed if window.label() == modules::relogin_driver_codex::WINDOW_LABEL => {
+                modules::relogin_driver_codex::close_helper_window(window.app_handle());
+            }
             WindowEvent::CloseRequested { api, .. } => {
+                if window.label() == modules::relogin_driver_codex::WINDOW_LABEL {
+                    modules::relogin_driver_codex::close_helper_window(window.app_handle());
+                    return;
+                }
                 if window.label() != "main" {
                     return;
                 }
@@ -935,6 +942,7 @@ pub fn run() {
             commands::account::get_antigravity_quota_capsule_sync_status,
             commands::account::set_current_account,
             commands::account::fetch_account_quota,
+            commands::account::set_antigravity_direct_quota,
             commands::account::refresh_all_quotas,
             commands::account::refresh_current_quota,
             commands::account::switch_account,
@@ -1359,6 +1367,8 @@ pub fn run() {
             commands::codex::refresh_codex_quota,
             modules::codex_quota_sync::set_codex_quota_sync_disabled_emails,
             modules::codex_quota_history::get_codex_quota_history,
+            modules::codex_session_visibility::pin_restore::codex_restore_backup_pins,
+            modules::codex_app_injection::quota_resume::codex_quota_resume_queue,
             modules::platform_quota_history::get_platform_quota_history,
             modules::codex_quota_history::management::codex_quota_history_settings,
             modules::codex_quota_history::management::set_codex_quota_history_settings,
@@ -1663,6 +1673,16 @@ pub fn run() {
             commands::ssh_server::set_ssh_server_selected,
             commands::ssh_server::test_ssh_server_connection,
             commands::ssh_server::sync_current_codex_account_to_ssh_server,
+            // Remote Environments (SSH) Commands
+            commands::remote_environment::list_remote_environments,
+            commands::remote_environment::upsert_remote_environment,
+            commands::remote_environment::delete_remote_environment,
+            commands::remote_environment::list_remote_ssh_config_hosts,
+            commands::remote_environment::test_remote_environment_connection,
+            commands::remote_environment::probe_remote_agent,
+            commands::remote_environment::switch_remote_agent_account,
+            commands::remote_environment::import_remote_agent_account,
+            commands::remote_environment::set_remote_account_binding,
             // CodeBuddy CN Commands
             commands::codebuddy_cn::list_codebuddy_cn_accounts,
             commands::codebuddy_cn::delete_codebuddy_cn_account,
@@ -2225,6 +2245,7 @@ pub fn run() {
                         }
                     }
                     if first_shutdown {
+                        modules::relogin_driver_codex::close_helper_window(app_handle);
                         if let Some(main) = app_handle.get_webview_window("main") {
                             modules::main_window_state::capture_and_save_main_window(&main);
                         }

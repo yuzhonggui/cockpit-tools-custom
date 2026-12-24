@@ -191,6 +191,14 @@ export default function ReloginHelperBarWindow() {
   }, []);
 
   const item = state?.queue.find(entry => entry.id === state.activeItemId);
+  useEffect(() => {
+    if (state && !item) {
+      void getCurrentWindow().hide().catch(() => {});
+      void getCurrentWindow().close().catch(() => {});
+    }
+  }, [state, item]);
+
+  if (state && !item) return null;
   return <main className="relogin-helper" onMouseDown={event => {
     if (event.button === 0 && !(event.target as Element).closest('button')) {
       void getCurrentWindow().startDragging();
@@ -198,6 +206,6 @@ export default function ReloginHelperBarWindow() {
   }}>
     <span className="rh-grip" title={t('reloginHelper.drag')}><GripVertical size={18} /></span>
     {item ? <ActiveBar key={item.id + ':' + item.credentialId} item={item} />
-      : <span>{t(error ? 'reloginHelper.error' : state ? 'reloginHelper.done' : 'reloginHelper.loading')}</span>}
+      : <span>{t(error ? 'reloginHelper.error' : 'reloginHelper.loading')}</span>}
   </main>;
 }
