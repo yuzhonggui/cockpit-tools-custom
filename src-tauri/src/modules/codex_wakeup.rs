@@ -68,6 +68,8 @@ const LEGACY_CODEX_MODEL_PRESET_MODELS: &[&str] = &[
 
 #[path = "codex_wakeup_run_store.rs"]
 mod run_store;
+#[path = "codex_wakeup_stagger.rs"]
+pub(super) mod stagger;
 #[path = "codex_wakeup_task_state.rs"]
 mod task_state;
 pub use task_state::{
@@ -165,7 +167,26 @@ pub struct CodexWakeupSchedule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_reset_delay_minutes: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_stagger_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_delay_minutes: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexWakeupStaggerProgress {
+    pub round_id: String,
+    pub anchor_account_id: String,
+    pub anchor_reset_at: i64,
+    pub total_count: u32,
+    pub completed_count: u32,
+    pub success_count: u32,
+    pub failure_count: u32,
+    pub skipped_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_due_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +242,8 @@ pub struct CodexWakeupTask {
     pub last_duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_run_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stagger_progress: Option<CodexWakeupStaggerProgress>,
     #[serde(skip)]
     pub(super) quota_reset_plan: Option<QuotaResetPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,6 +294,8 @@ pub struct CodexWakeupHistoryItem {
     pub account_context_text: Option<String>,
     pub success: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_status: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
@@ -315,6 +340,7 @@ pub struct CodexWakeupOverview {
 
 #[derive(Debug, Clone)]
 pub struct TaskRunContext {
+    pub(crate) stagger_claim_id: Option<String>,
     pub trigger_type: String,
     pub task_id: Option<String>,
     pub task_name: Option<String>,
@@ -2064,6 +2090,9 @@ fn normalize_schedule(raw: &CodexWakeupSchedule) -> CodexWakeupSchedule {
         quota_reset_delay_minutes: raw.quota_reset_delay_minutes.filter(|&minutes| {
             normalized_kind == "quota_reset" && minutes > 0
         }),
+        account_stagger_minutes: raw.account_stagger_minutes
+            .filter(|&minutes| normalized_kind == "quota_reset" && minutes > 0)
+            .map(|minutes| minutes.min(1440)),
         startup_delay_minutes: if normalized_kind == "startup" {
             Some(startup_delay_minutes.unwrap_or(0))
         } else {
@@ -2186,6 +2215,13 @@ fn remove_task_account_refs(remove_ids: &HashSet<String>) -> Result<(), String> 
     Ok(())
 }
 
+pub(crate) fn is_staggered_quota_reset(task: &CodexWakeupTask) -> bool {
+    task.schedule.kind == "quota_reset"
+        && !task.use_api_service_pool
+        && task.schedule.account_stagger_minutes.is_some_and(|m| m > 0)
+        && task.account_ids.len() >= 2
+}
+
 fn normalize_task(raw: &CodexWakeupTask) -> CodexWakeupTask {
     let now = now_ts();
     let mut account_ids: Vec<String> = raw
@@ -2194,10 +2230,16 @@ fn normalize_task(raw: &CodexWakeupTask) -> CodexWakeupTask {
         .map(|item| item.trim().to_string())
         .filter(|item| !item.is_empty())
         .collect();
-    account_ids.sort();
-    account_ids.dedup();
+    let mut schedule = normalize_schedule(&raw.schedule);
     if raw.use_api_service_pool {
+        schedule.account_stagger_minutes = None;
         account_ids.clear();
+    } else if schedule.account_stagger_minutes.is_some() {
+        let mut seen = HashSet::new();
+        account_ids.retain(|id| seen.insert(id.clone()));
+    } else {
+        account_ids.sort();
+        account_ids.dedup();
     }
 
     let name = raw.name.trim();
@@ -2220,7 +2262,6 @@ fn normalize_task(raw: &CodexWakeupTask) -> CodexWakeupTask {
         .model_reasoning_effort
         .as_ref()
         .and_then(|item| normalize_reasoning_effort(item));
-    let schedule = normalize_schedule(&raw.schedule);
 
     CodexWakeupTask {
         id: raw.id.trim().to_string(),
@@ -2254,6 +2295,7 @@ fn normalize_task(raw: &CodexWakeupTask) -> CodexWakeupTask {
         last_failure_count: raw.last_failure_count,
         last_duration_ms: raw.last_duration_ms,
         next_run_at: raw.next_run_at,
+        stagger_progress: raw.stagger_progress.clone(),
         quota_reset_plan: raw.quota_reset_plan.clone(),
         execution_mode: raw
             .execution_mode
@@ -2335,6 +2377,7 @@ fn read_state_file() -> Result<CodexWakeupState, String> {
     task_state::recover_interrupted_runs(&mut state, &store)?;
     if migration_changed || account_prune_changed {
         store.save_rules(&state, &[])?;
+        state = store.load()?;
     }
     Ok(state)
 }
@@ -2361,6 +2404,17 @@ pub fn load_state() -> Result<CodexWakeupState, String> {
 
 pub fn load_state_for_scheduler() -> Result<CodexWakeupState, String> {
     load_state_inner()
+}
+
+pub fn cancel_stagger_round(task_id: &str) -> Result<CodexWakeupState, String> {
+    let mut state = {
+        let _lock = TASKS_LOCK.lock().map_err(|_| "CODEX_WAKEUP_LOCK")?;
+        let _file = task_state::lock_task_state()?;
+        stagger::cancel(&mut run_store()?.open()?, task_id.trim())?;
+        read_state_file()?
+    };
+    refresh_next_run_at(&mut state);
+    Ok(state)
 }
 
 pub(super) use task_state::save_quota_reset_plans;
@@ -2419,12 +2473,22 @@ pub fn save_state(next_state: &CodexWakeupState) -> Result<CodexWakeupState, Str
         .iter()
         .filter(|task| !existing.contains(task.id.as_str()))
         .collect();
-    run_store()?.save_rules(&state, &new_tasks)?;
+    let store = run_store()?;
+    store.save_rules(&state, &new_tasks)?;
+    state = store.load()?;
     crate::modules::codex_wakeup_scheduler::cancel_disabled_tasks(&state);
     drop(_file_lock);
     drop(_lock);
     refresh_next_run_at(&mut state);
     Ok(state)
+}
+
+const SKIPPED_QUOTA: &str = "skipped_quota";
+
+impl CodexWakeupHistoryItem {
+    pub(super) fn failed(&self) -> bool {
+        !self.success && self.status.as_deref() != Some(SKIPPED_QUOTA)
+    }
 }
 
 impl HistoryRow for CodexWakeupHistoryItem {
@@ -2745,6 +2809,7 @@ fn create_failure_record(
         account_email,
         account_context_text,
         success: false,
+        status: None,
         http_status: None,
         prompt,
         model: execution_config.model.clone(),
@@ -2933,8 +2998,57 @@ async fn run_api_single_account(
         );
     }
 
+    // Refresh after confirmation, immediately before each account's turn.
+    // Never infer exhaustion from a cached snapshot after a failed refresh.
+    let refreshed = Box::pin(task_state::await_with_cancel(
+        cancel_flag,
+        Box::pin(crate::modules::codex_quota::refresh_account_quota(account_id)),
+    ))
+    .await;
+    if is_scope_cancelled(cancel_flag) {
+        return create_cancelled_record(
+            run_id, context, account_id, prompt_value, execution_config, None,
+        );
+    }
+    if refreshed.as_ref().is_ok_and(codex_local_access::wakeup_quota_exhausted) {
+        return CodexWakeupHistoryItem {
+            id: uuid::Uuid::new_v4().to_string(),
+            run_id: run_id.to_string(),
+            timestamp: now_ms(),
+            trigger_type: context.trigger_type.clone(),
+            task_id: context.task_id.clone(),
+            task_name: context.task_name.clone(),
+            account_id: account_id.to_string(),
+            account_email: existing.email,
+            account_context_text: existing_context_text,
+            success: false,
+            status: Some(SKIPPED_QUOTA.into()),
+            http_status: None,
+            prompt: prompt_value,
+            model: execution_config.model.clone(),
+            model_display_name: execution_config.model_display_name.clone(),
+            model_reasoning_effort: execution_config.model_reasoning_effort.clone(),
+            reply: None,
+            error: None,
+            quota_refresh_error: None,
+            duration_ms: None,
+            cli_path: None,
+            quota_before: None,
+            quota_after: None,
+        };
+    }
+
+    if let Some(claim_id) = context.stagger_claim_id.clone() {
+        if let Err(error) = run_state_task(move || stagger::record_dispatch(&claim_id)).await {
+            return create_failure_record(
+                run_id, &context.trigger_type, context.task_id.as_deref(),
+                context.task_name.as_deref(), account_id, existing.email,
+                existing_context_text, prompt_value, execution_config, error, None,
+            );
+        }
+    }
     let started_at = std::time::Instant::now();
-    match Box::pin(task_state::await_with_cancel(
+    let mut record = match Box::pin(task_state::await_with_cancel(
         cancel_flag,
         Box::pin(codex_local_access::run_official_wakeup_chat(
             account_id,
@@ -2969,6 +3083,7 @@ async fn run_api_single_account(
                 account_email,
                 account_context_text,
                 success: true,
+                status: None,
                 http_status: Some(output.http_status),
                 prompt: prompt_value,
                 model: execution_config.model.clone(),
@@ -3000,7 +3115,9 @@ async fn run_api_single_account(
             record.duration_ms = Some(started_at.elapsed().as_millis() as u64);
             record
         }
-    }
+    };
+    record.quota_refresh_error = refreshed.err();
+    record
 }
 
 /// CLI 唤醒：在受管 `CODEX_HOME` 中写入所选账号后执行 `codex exec`。
@@ -3149,6 +3266,7 @@ async fn run_cli_single_account(
                 account_email,
                 account_context_text,
                 success: true,
+                status: None,
                 http_status: None,
                 prompt: prompt_value,
                 model: execution_config.model.clone(),
@@ -3289,7 +3407,7 @@ pub async fn run_batch(
         .await;
         if record.success {
             success_count += 1;
-        } else {
+        } else if record.failed() {
             failure_count += 1;
         }
         emit_progress(
@@ -3337,6 +3455,19 @@ pub async fn run_batch(
     })
 }
 
+fn batch_outcome(records: &[CodexWakeupHistoryItem]) -> (&'static str, u32, u32) {
+    let successes = records.iter().filter(|item| item.success).count() as u32;
+    let failures = records.iter().filter(|item| item.failed()).count() as u32;
+    let status = if failures > 0 || records.is_empty() {
+        "error"
+    } else if successes > 0 {
+        "success"
+    } else {
+        SKIPPED_QUOTA
+    };
+    (status, successes, failures)
+}
+
 pub fn update_task_after_run(
     claimed: &CodexWakeupTask,
     records: &[CodexWakeupHistoryItem],
@@ -3348,14 +3479,12 @@ pub fn update_task_after_run(
         return Ok(());
     };
 
-    let all_success = !records.is_empty() && records.iter().all(|item| item.success);
-    let success_count = records.iter().filter(|item| item.success).count() as u32;
-    let failure_count = records.len().saturating_sub(success_count as usize) as u32;
+    let (status, success_count, failure_count) = batch_outcome(records);
     task.last_run_at = Some(now_ts());
-    task.last_status = Some(if all_success { "success" } else { "error" }.to_string());
+    task.last_status = Some(status.into());
     task.last_message = records
         .iter()
-        .filter(|record| !record.success)
+        .filter(|record| record.failed())
         .find_map(|record| record.error.clone());
     task.last_success_count = if records.is_empty() {
         None
@@ -3379,6 +3508,10 @@ pub fn get_task(task_id: &str) -> Result<Option<CodexWakeupTask>, String> {
         .into_iter()
         .find(|item| item.id == task_id))
 }
+
+#[cfg(test)]
+#[path = "codex_wakeup_quota_tests.rs"]
+mod quota_tests;
 
 #[cfg(test)]
 mod wakeup_stack_tests {
@@ -3409,6 +3542,7 @@ mod wakeup_stack_tests {
             model_reasoning_effort: None,
         };
         let context = TaskRunContext {
+            stagger_claim_id: None,
             trigger_type: "scheduled".to_string(),
             task_id: Some("task-1".to_string()),
             task_name: Some("test".to_string()),

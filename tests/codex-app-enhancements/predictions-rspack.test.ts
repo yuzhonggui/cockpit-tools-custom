@@ -194,3 +194,97 @@ test('a different entry manifest cannot publish prediction chunks', () => {
   assert.equal(env.responses.size, 0);
   assert.equal(env.runtime.status().ready, false);
 });
+
+test('26.1212 resolves template URLs, registers the split RPC and adapts all settings routes', async () => {
+  const env = mockRenderer(true, false);
+  const settings = `SrY2(e,t,n){
+    const a=n("services"),c={},d={};
+    t.query=({get:e,scope:t})=>{let u=e("id");return{queryKey:["cumberbatch-availability",u],queryFn:async({signal:e})=>{var x;return null!=a.appServices.cumberbatch?a.appServices.cumberbatch.isEnabledByRemoteConfig():false}}};
+    t.visible=(e,t)=>{if(!t("search"===e?c.P:d.J,"4290031608"))return null;return true};
+  }`;
+  const bodies = new Map([
+    [508658, 'dlg1(e,t,n){const a=n("services"),g={},d=n("RxZZ"),r=n("B4HU");t.enabled=e=>e(g.J,"4290031608")&&d.C(e,r.W().enabled)&&null!=a.appServices.cumberbatch}'],
+    [917589, 'composer(e,t,n){const x=n("services"),m=n("hooks"),C={},I={};t.render=function({hostId:i,pluginHostId:d,roots:h}){let g=m.g(C.P),y=m.y(I.b),v=m.y(I.a),b=x.appServices.cumberbatch;return {service:b,generationTrigger:"catch_up"}}}'],
+    [785732, 'Vo7E:(function(e,t,n){const a=n("services"),f={i:()=>false};t.run=async function(s,m,target,guard){let b=a.appServices?.cumberbatch;if(!f.i(s,"4290031608"))return null;if(!f.i(s,"4290031608"))throw Error("Cumberbatch background prediction did not finish");return b}})'],
+    [23815, settings], [526419, settings], [905476, settings],
+  ]);
+  const ids = [...bodies.keys()];
+  const manifest = 'r.u=e=>e===1?"entry.js":`assets/async/${e}.${({' +
+    ids.map(id => `${id}:"abcdef"`).join(',') + '})[e]}.js`';
+  const api = env.context.__cockpitPredictionRspack;
+  const reader = api.chunkReader(html, (url: string) => {
+    if (url.endsWith(entry)) return manifest;
+    const id = Number.parseInt(url.split('/').at(-1)!);
+    return `export const __rspack_esm_ids=[${id}];export const __webpack_modules__={${bodies.get(id)}};`;
+  });
+  const assets = { entryScripts: [entry], predictions: ids.map(id => `${id}.abcdef.js`) };
+  const modules: ResponseModule[] = api.prepareSameOrigin(reader, assets);
+  assert.equal(modules.length, 6);
+  const bindings: Record<string, unknown> = {
+    services: { appServices: {} },
+    hooks: { g: () => env.scope, y: () => null },
+    Dgwo: { V: (scope: unknown, host: string) => {
+      assert.equal(scope, env.scope);
+      assert.equal(host, 'local');
+      return { getAuthMethod: () => 'apiKey' };
+    } },
+    B4HU: { W: () => ({ enabled: 'preference' }) },
+    RxZZ: { C: (get: typeof env.scope.get, key: string) => get('setting', key) },
+  };
+  env.context.__cockpitNativePredictions.setReady(true);
+  const [initial, composer, host, ...routes] = modules.map(({ source }) => {
+    const factory = runInContext('(() => {' + source.replace(/export const/g, 'const') +
+      'return Object.values(__webpack_modules__)[0]})()', env.context);
+    const exports: Record<string, any> = {};
+    factory({}, exports, (id: string) => bindings[id]);
+    return exports;
+  });
+  assert.equal(initial.enabled(env.scope.get), true);
+  const proxy = composer.render({ hostId: 'local' }).service;
+  assert.ok(proxy);
+  assert.equal(await host.run(env.scope, null, { hostId: 'local' }), proxy);
+  assert.equal(await host.run(env.scope, null, { hostId: 'remote' }), null);
+  for (const route of routes) {
+    assert.equal(route.visible('search', env.scope.get), true);
+    assert.equal(await route.query({ get: env.scope.get, scope: env.scope }).queryFn({}), true);
+  }
+  env.setPreference(false);
+  assert.equal(initial.enabled(env.scope.get), false);
+  assets.predictions.pop();
+  assert.throws(() => api.prepareSameOrigin(reader, assets), /prediction-chunks-unavailable/);
+});
+
+test('26.1215 co-located Ultra selectors preserve the provider, team and caller controls', () => {
+  const env = mockRenderer(true, false);
+  const name = '749749.abcdef.js';
+  Object.assign(env.state, {
+    nativeFast: true, nativePredictions: false,
+    rspackSpeedAssets: { entryScripts: [entry], hosts: [name], menus: [], modelQueries: [name] },
+  });
+  runInContext(readFileSync(new URL('fast.js', runtimeDir), 'utf8'), env.context);
+  const picker = 'authMethod:"local"===e.hostId?p.authMethod:null,hostId:e.hostId,includeUltraReasoningEffort:nx.i(t,"1186680773"),isAuthLoading:"local"!==e.hostId||p.isLoading';
+  const query = '({additionalAvailableModels:e,authMethod:t,enabledReasoningEfforts:n,hostId:r,includeUltraReasoningEffort:i=!0,limit:a,teamCatalog:o,conversationId:l},{get:d,queryClient:m,scope:g})=>{let v={},T=null,O=f.c(v,T),k=O&&null==T,D=null;return{select:d(M,{additionalAvailableModels:e,apiKeyDaybreakSupported:H,authMethod:t,enabledReasoningEfforts:n,includeUltraReasoningEffort:i&&d(b.J,"1186680773")})}}';
+  const run = (source: string) => {
+    const published: ResponseModule[] = [];
+    env.context.__cockpitServiceRspack.preload(html, (url: string) =>
+      url.endsWith(entry) ? 'r.u=e=>"assets/async/"+e+"."+({749749:"abcdef"}[e])+".js";'
+        : 'export const __rspack_esm_ids=[749749];' + source,
+      (modules: ResponseModule[]) => published.push(...modules),
+      async () => ({ __cockpitPredictionChunk: true }));
+    return published;
+  };
+  assert.equal(run(query).length, 0);
+  assert.equal(run(picker + picker + query).length, 0);
+  const [chunk] = run('const picker={' + picker + '};const query=' + query);
+  assert.ok(chunk);
+  assert.equal(chunk.source.match(/\.includeUltra\(/g)?.length, 2);
+  const evaluate = runInContext('(custom,requested,team,host,auth)=>{const f={c:()=>custom},M={},H=false,b={J:1};return (' +
+    chunk.source.split('const query=')[1] +
+    ')({authMethod:auth,hostId:host,teamCatalog:team,includeUltraReasoningEffort:requested},{get:(k,v)=>k===M?v:false}).select.includeUltraReasoningEffort}', env.context);
+  assert.equal(evaluate(true,true,null,'local','apikey'), true);
+  assert.equal(evaluate(true,false,null,'local','apikey'), false);
+  assert.equal(evaluate(true,true,{},'local','apikey'), false);
+  assert.equal(evaluate(false,true,null,'local','apikey'), false);
+  assert.equal(evaluate(true,true,null,'remote','apikey'), false);
+  assert.equal(evaluate(true,true,null,'local','chatgpt'), false);
+});

@@ -498,51 +498,202 @@ pub fn upsert_account(payload: CodebuddyOAuthCompletePayload) -> Result<Codebudd
     Ok(account)
 }
 
+// The desktop can rotate its login independently. Only take a complete, newer
+// grant for the same CN user and tenant. Never merge the account metadata.
+fn adopt_newer_login(account: &mut CodebuddyAccount, local: CodebuddyOAuthCompletePayload) -> bool {
+    let Some(uid) = account
+        .uid
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    let Some(expiry) = local.expires_at.map(expiry_millis) else {
+        return false;
+    };
+    let refreshed_at = |raw: Option<&Value>| {
+        let raw = raw?;
+        let auth = raw.get("auth").unwrap_or(raw);
+        json_object_i64_field(auth.as_object()?, &["lastRefreshTime"]).filter(|v| *v > 0).map(expiry_millis)
+    };
+    let newer = match (refreshed_at(account.auth_raw.as_ref()), refreshed_at(local.auth_raw.as_ref())) {
+        (Some(previous), Some(updated)) => updated > previous,
+        _ => account.expires_at.map(expiry_millis).is_some_and(|old| expiry > old),
+    };
+    if !newer || local.uid.as_deref().map(str::trim) != Some(uid)
+        || !super::provider_token_keeper::same_buddy_owner(
+            account.uid.as_deref(),
+            account.enterprise_id.as_deref(),
+            local.uid.as_deref(),
+            local.enterprise_id.as_deref(),
+        )
+        || expiry <= chrono::Utc::now().timestamp_millis()
+        || local.access_token.is_empty()
+        || (account.access_token == local.access_token && account.refresh_token == local.refresh_token)
+        || local
+            .refresh_token
+            .as_deref()
+            .is_none_or(|value| value.is_empty())
+    {
+        return false;
+    }
+    account.access_token = local.access_token;
+    account.refresh_token = local.refresh_token;
+    account.expires_at = Some(expiry);
+    account.auth_raw = local.auth_raw;
+    account.token_type = local.token_type;
+    account.domain = local.domain.or_else(|| account.domain.take());
+    true
+}
+
+async fn refresh_source(account: &CodebuddyAccount) -> (CodebuddyAccount, bool) {
+    let mut source = account.clone();
+    let due = super::provider_token_keeper::codebuddy_cn_due(account.expires_at);
+    if !due && account.status.as_deref() != Some("expired") {
+        return (source, false);
+    }
+    if let Some((local, running)) = current_desktop_login(account).await {
+        let owned = running && source.uid.is_some() && local.uid.is_some()
+            && super::provider_token_keeper::same_buddy_owner(
+                source.uid.as_deref(), source.enterprise_id.as_deref(),
+                local.uid.as_deref(), local.enterprise_id.as_deref(),
+            ) && super::provider_token_keeper::same_session(
+                &source.access_token, source.refresh_token.as_deref(),
+                &local.access_token, local.refresh_token.as_deref(),
+            );
+        if owned || adopt_newer_login(&mut source, local) {
+            return (source, false);
+        }
+    }
+    (source, true)
+}
+
+async fn current_desktop_login(
+    account: &CodebuddyAccount,
+) -> Option<(CodebuddyOAuthCompletePayload, bool)> {
+    let id = account.id.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        if super::provider_current_state::get_current_account_id("codebuddy_cn")?.as_deref()
+            != Some(&id)
+        {
+            return Ok(None);
+        }
+        let local = import_payload_from_local()?;
+        let running = local.is_some() && super::process::resolve_codebuddy_cn_pid(None, None).is_some();
+        Ok::<_, String>(local.map(|local| (local, running)))
+    });
+    match tokio::time::timeout(std::time::Duration::from_secs(10), read).await {
+        Ok(Ok(Ok(login))) => return login,
+        Ok(Ok(Err(error))) => {
+            logger::log_warn(&format!("[CodeBuddy CN] 读取当前登录失败: {error}"))
+        }
+        Ok(Err(error)) => {
+            logger::log_warn(&format!("[CodeBuddy CN] 读取当前登录任务失败: {error}"))
+        }
+        Err(_) => logger::log_warn("[CodeBuddy CN] 读取当前登录超时"),
+    }
+    None
+}
+
 async fn refresh_account_token_once(account_id: &str) -> Result<CodebuddyAccount, String> {
     crate::modules::platform_account_proxy::with_route("codebuddy_cn", account_id, async {
         let started_at = Instant::now();
-        let original = load_account(account_id).ok_or_else(|| "账号不存在".to_string())?;
+        let id = account_id.to_owned();
+        let original = tokio::task::spawn_blocking(move || load_account(&id))
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "账号不存在".to_string())?;
         logger::log_info(&format!(
             "[CodeBuddy Refresh] 开始刷新账号: id={}, email={}",
             original.id, original.email
         ));
 
-        let (payload, quota_refresh_error) =
-            codebuddy_cn_oauth::refresh_payload_for_account(&original).await?;
-        let _lock = CODEBUDDY_ACCOUNT_INDEX_LOCK.lock().map_err(|_| "获取 CodeBuddy 账号锁失败")?;
-        let _writer = index_store()?.lock_writes()?;
-        let mut account = load_account(account_id).ok_or_else(|| "账号不存在".to_string())?;
-        if account.access_token != original.access_token || account.refresh_token != original.refresh_token {
-            return Ok(account);
+        let (mut source, renew) = refresh_source(&original).await;
+        let (mut payload, mut quota_refresh_error) =
+            codebuddy_cn_oauth::refresh_payload_for_account(&source, renew).await?;
+        // An unexpired access token can already be obsolete when the running
+        // IDE rotates it. Retry only the quota read with a verified newer
+        // login, never a refresh grant or an unrelated transport failure.
+        if !renew && quota_refresh_error.as_deref().is_some_and(CodebuddyAccount::quota_auth_failed) {
+            if let Some((local, _)) = current_desktop_login(&source).await {
+                if adopt_newer_login(&mut source, local) {
+                    (payload, quota_refresh_error) =
+                        codebuddy_cn_oauth::refresh_payload_for_account(&source, false).await?;
+                }
+            }
         }
-        let usage_refreshed = quota_refresh_error.is_none()
-            && (payload.quota_raw.is_some() || payload.usage_raw.is_some());
-        let tags = account.tags.clone();
-        let created_at = account.created_at;
-        apply_payload(&mut account, payload);
-        account.record_quota_refresh_result(quota_refresh_error);
-        account.tags = tags;
-        account.created_at = created_at;
-        let refreshed_at = now_ts();
-        if usage_refreshed {
-            account.usage_updated_at = Some(refreshed_at);
-        }
-        account.last_used = refreshed_at;
+        tokio::task::spawn_blocking(move || {
+            let _lock = CODEBUDDY_ACCOUNT_INDEX_LOCK
+                .lock()
+                .map_err(|_| "获取 CodeBuddy 账号锁失败")?;
+            let _writer = index_store()?.lock_writes()?;
+            let mut account = load_account(&original.id).ok_or_else(|| "账号不存在".to_string())?;
+            if account.access_token != original.access_token
+                || account.refresh_token != original.refresh_token
+                || account.expires_at != original.expires_at
+                || account.uid != original.uid
+                || account.enterprise_id != original.enterprise_id
+            {
+                return Ok(account);
+            }
+            let usage_refreshed = quota_refresh_error.is_none()
+                && (payload.quota_raw.is_some() || payload.usage_raw.is_some());
+            let tags = account.tags.clone();
+            let created_at = account.created_at;
+            apply_payload(&mut account, payload);
+            account.record_quota_refresh_result(quota_refresh_error);
+            account.tags = tags;
+            account.created_at = created_at;
+            let refreshed_at = now_ts();
+            if usage_refreshed {
+                account.usage_updated_at = Some(refreshed_at);
+            }
+            account.last_used = refreshed_at;
 
-        let mut index = load_account_index_checked()?;
-        save_indexed_account(&mut index, &account)?;
-        logger::log_info(&format!(
-            "[CodeBuddy Refresh] 刷新完成: id={}, email={}, elapsed={}ms",
-            account.id,
-            account.email,
-            started_at.elapsed().as_millis()
-        ));
-        Ok(account)
-    }).await
+            let mut index = load_account_index_checked()?;
+            save_indexed_account(&mut index, &account)?;
+            logger::log_info(&format!(
+                "[CodeBuddy Refresh] 刷新完成: id={}, email={}, elapsed={}ms",
+                account.id,
+                account.email,
+                started_at.elapsed().as_millis()
+            ));
+            Ok(account)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    })
+    .await
+}
+
+fn share_refresh(
+    id: &str,
+    request: impl std::future::Future<Output = Result<CodebuddyAccount, String>> + Send + 'static,
+) -> impl std::future::Future<Output = Result<CodebuddyAccount, String>> {
+    use futures_util::future::{BoxFuture, FutureExt, WeakShared};
+    use std::sync::LazyLock;
+    type Flight = WeakShared<BoxFuture<'static, Result<CodebuddyAccount, String>>>;
+    static ACTIVE: LazyLock<Mutex<HashMap<String, Flight>>> = LazyLock::new(Default::default);
+    let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pending) = active.get(id).and_then(WeakShared::upgrade) {
+        return pending;
+    }
+    active.retain(|_, pending| pending.upgrade().is_some());
+    let pending = request.boxed().shared();
+    if let Some(weak) = pending.downgrade() {
+        active.insert(id.to_owned(), weak);
+    }
+    pending
 }
 
 pub async fn refresh_account_token(account_id: &str) -> Result<CodebuddyAccount, String> {
-    refresh_account_token_once(account_id).await
+    let id = account_id.to_owned();
+    share_refresh(
+        account_id,
+        async move { refresh_account_token_once(&id).await },
+    )
+    .await
 }
 
 pub async fn refresh_all_tokens(
@@ -765,57 +916,7 @@ pub fn get_default_codebuddy_cn_state_db_path() -> Option<PathBuf> {
         .map(|d| d.join("User").join("globalStorage").join("state.vscdb"))
 }
 
-fn parse_local_access_token(value: &Value) -> Option<String> {
-    match value {
-        Value::String(s) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        }
-        Value::Array(arr) => arr.iter().find_map(parse_local_access_token),
-        Value::Object(obj) => {
-            let direct = obj
-                .get("token")
-                .or_else(|| obj.get("access_token"))
-                .or_else(|| obj.get("accessToken"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            if let Some(token) = direct {
-                return Some(token);
-            }
-
-            let auth_token = obj
-                .get("auth")
-                .and_then(|v| v.as_object())
-                .and_then(|auth| {
-                    auth.get("accessToken")
-                        .or_else(|| auth.get("access_token"))
-                        .and_then(|v| v.as_str())
-                })
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            if let Some(token) = auth_token {
-                return Some(token);
-            }
-
-            let encoded = obj
-                .get("session")
-                .or_else(|| obj.get("data"))
-                .and_then(parse_local_access_token);
-            if encoded.is_some() {
-                return encoded;
-            }
-
-            None
-        }
-        _ => None,
-    }
-}
-
+use super::buddy_desktop_session::{parse_local_access_token, DesktopFields};
 
 fn normalize_local_codebuddy_cn_token(token: &str) -> Option<String> {
     let trimmed = token.trim();
@@ -852,20 +953,6 @@ fn extract_local_codebuddy_cn_token_parts(token: &str) -> Option<(Option<String>
     Some((None, trimmed.to_string()))
 }
 
-fn json_object_string_field(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
-    for key in keys {
-        let value = obj
-            .get(*key)
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty());
-        if let Some(found) = value {
-            return Some(found.to_string());
-        }
-    }
-    None
-}
-
 fn json_object_i64_field(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<i64> {
     for key in keys {
         let Some(raw) = obj.get(*key) else {
@@ -893,63 +980,10 @@ fn build_local_import_payload(
     parsed_json: Option<Value>,
     uid_from_token: Option<String>,
 ) -> CodebuddyOAuthCompletePayload {
-    let root_obj = parsed_json.as_ref().and_then(|v| v.as_object());
-    let account_obj = root_obj.and_then(|obj| obj.get("account").and_then(|v| v.as_object()));
-    let auth_obj = root_obj.and_then(|obj| obj.get("auth").and_then(|v| v.as_object()));
-
-    let uid = root_obj
-        .and_then(|obj| json_object_string_field(obj, &["uid"]))
-        .or_else(|| account_obj.and_then(|obj| json_object_string_field(obj, &["uid", "id"])))
-        .or(uid_from_token);
-
-    let nickname = root_obj
-        .and_then(|obj| json_object_string_field(obj, &["nickname", "name"]))
-        .or_else(|| {
-            account_obj.and_then(|obj| json_object_string_field(obj, &["nickname", "label"]))
-        });
-
-    let email = root_obj
-        .and_then(|obj| json_object_string_field(obj, &["email"]))
-        .or_else(|| account_obj.and_then(|obj| json_object_string_field(obj, &["email"])))
-        .or_else(|| auth_obj.and_then(|obj| json_object_string_field(obj, &["email"])))
-        .or_else(|| nickname.clone())
-        .or_else(|| uid.clone())
-        .unwrap_or_else(|| "unknown".to_string());
-
-    let enterprise_id = root_obj
-        .and_then(|obj| json_object_string_field(obj, &["enterpriseId", "enterprise_id"]))
-        .or_else(|| {
-            account_obj
-                .and_then(|obj| json_object_string_field(obj, &["enterpriseId", "enterprise_id"]))
-        });
-    let enterprise_name = root_obj
-        .and_then(|obj| json_object_string_field(obj, &["enterpriseName", "enterprise_name"]))
-        .or_else(|| {
-            account_obj.and_then(|obj| {
-                json_object_string_field(obj, &["enterpriseName", "enterprise_name"])
-            })
-        });
-
-    let refresh_token = root_obj
-        .and_then(|obj| json_object_string_field(obj, &["refreshToken", "refresh_token"]))
-        .or_else(|| {
-            auth_obj
-                .and_then(|obj| json_object_string_field(obj, &["refreshToken", "refresh_token"]))
-        });
-    let token_type = root_obj
-        .and_then(|obj| json_object_string_field(obj, &["tokenType", "token_type"]))
-        .or_else(|| {
-            auth_obj.and_then(|obj| json_object_string_field(obj, &["tokenType", "token_type"]))
-        })
-        .or_else(|| Some("Bearer".to_string()));
-    let domain = root_obj
-        .and_then(|obj| json_object_string_field(obj, &["domain"]))
-        .or_else(|| auth_obj.and_then(|obj| json_object_string_field(obj, &["domain"])));
-    let expires_at = root_obj
-        .and_then(|obj| json_object_i64_field(obj, &["expiresAt", "expires_at"]))
-        .or_else(|| {
-            auth_obj.and_then(|obj| json_object_i64_field(obj, &["expiresAt", "expires_at"]))
-        });
+    let DesktopFields { email, uid, nickname, enterprise_id, enterprise_name, refresh_token,
+        token_type, expires_at, domain } =
+        super::buddy_desktop_session::fields(parsed_json.as_ref(), uid_from_token);
+    let profile_raw = parsed_json.as_ref().and_then(|v| v.get("account")).cloned();
 
     CodebuddyOAuthCompletePayload {
         email,
@@ -968,8 +1002,8 @@ fn build_local_import_payload(
         dosage_notify_en: None,
         payment_type: None,
         quota_raw: None,
-        auth_raw: parsed_json.clone(),
-        profile_raw: account_obj.map(|obj| Value::Object(obj.clone())),
+        auth_raw: parsed_json,
+        profile_raw,
         usage_raw: None,
         status: Some("normal".to_string()),
         status_reason: None,
@@ -1013,7 +1047,7 @@ fn parse_client_session(secret: &str) -> Result<CodebuddyOAuthCompletePayload, S
         .and_then(parse_local_access_token)
         .or_else(|| {
             let raw = secret.trim();
-            if raw.is_empty() {
+            if parsed_json.is_some() || raw.is_empty() {
                 None
             } else {
                 Some(raw.to_string())
@@ -1037,16 +1071,32 @@ fn parse_client_session(secret: &str) -> Result<CodebuddyOAuthCompletePayload, S
     Ok(payload)
 }
 
-fn build_default_client_session_json(account: &CodebuddyAccount) -> String {
+pub(super) fn expiry_millis(value: i64) -> i64 {
+    if (1..100_000_000_000).contains(&value) {
+        value * 1000
+    } else {
+        value
+    }
+}
+
+pub(crate) fn build_default_client_session_json(account: &CodebuddyAccount) -> String {
     let uid = account.uid.as_deref().unwrap_or("");
     let nickname = account.nickname.as_deref().unwrap_or("");
     let enterprise_id = account.enterprise_id.as_deref().unwrap_or("");
     let enterprise_name = account.enterprise_name.as_deref().unwrap_or("");
     let domain = account.domain.as_deref().unwrap_or("");
     let refresh_token = account.refresh_token.as_deref().unwrap_or("");
-    let expires_at = account.expires_at.unwrap_or(0);
+    let expires_at = account.expires_at.map(expiry_millis).unwrap_or(0);
+    let now = chrono::Utc::now().timestamp_millis();
+    let expires_in = expires_at.saturating_sub(now).max(0) / 1000;
 
-    serde_json::json!({
+    let raw = account.auth_raw.as_ref();
+    let auth = raw.and_then(|v| v.get("auth")).or(raw);
+    let last_refresh = auth.and_then(|v| v.get("lastRefreshTime")).and_then(Value::as_i64)
+        .filter(|v| *v > 0).map(expiry_millis);
+    let refresh_until = auth.and_then(|v| v.get("refreshExpiresAt")).and_then(Value::as_i64)
+        .filter(|v| *v > 0).map(expiry_millis);
+    let mut session = serde_json::json!({
         "id": "Tencent-Cloud.genie-ide-cn",
         "token": account.access_token,
         "refreshToken": refresh_token,
@@ -1070,19 +1120,75 @@ fn build_default_client_session_json(account: &CodebuddyAccount) -> String {
             "tokenType": account.token_type.as_deref().unwrap_or("Bearer"),
             "domain": domain,
             "expiresAt": expires_at,
-            "expiresIn": expires_at,
-            "refreshExpiresIn": 0,
-            "refreshExpiresAt": 0,
-            "lastRefreshTime": chrono::Utc::now().timestamp_millis(),
+            "expiresIn": expires_in,
         }
-    })
-    .to_string()
+    });
+    if let Some(end) = refresh_until {
+        session["auth"]["refreshExpiresAt"] = Value::from(end);
+        session["auth"]["refreshExpiresIn"] = Value::from(end.saturating_sub(now).max(0) / 1000);
+    }
+    if let Some(last) = last_refresh {
+        session["auth"]["lastRefreshTime"] = Value::from(last);
+    }
+    if let Some(profile) = account.profile_raw.as_ref().filter(|p| {
+        !uid.is_empty() && p["uid"].as_str() == Some(uid)
+            && p["enterpriseId"].as_str().unwrap_or("") == enterprise_id
+    }) {
+        if let Some(map) = profile.as_object() {
+            let mut merged = map.clone();
+            merged.extend(session["account"].as_object().unwrap().clone());
+            if profile["pluginEnabled"] == false {
+                merged.insert("pluginEnabled".into(), Value::Bool(false));
+            }
+            session["account"] = Value::Object(merged);
+        }
+    }
+    session["accounts"] = Value::Array(super::buddy_desktop_session::profiles(raw, "accounts", &session["account"]));
+    session.to_string()
+}
+
+pub(crate) fn preserve_before_switch(secret: &str) -> Result<(), String> {
+    let local = parse_client_session(secret)?;
+    let Some(uid) = local.uid.as_deref().filter(|v| !v.trim().is_empty()) else { return Ok(()) };
+    let identity = crate::modules::provider_identity::identity(
+        "codebuddy", Some(uid), "", local.enterprise_id.as_deref(),
+    );
+    let _lock = CODEBUDDY_ACCOUNT_INDEX_LOCK.lock().map_err(|e| e.to_string())?;
+    let _writer = index_store()?.lock_writes()?;
+    let rows = crate::modules::provider_identity::matching_index(
+        &index_store()?, &identity, "", load_account_index_checked,
+    )?;
+    let mut owners = rows.accounts.iter().filter(|row| {
+        row.query_identity.as_ref().is_some_and(|key| {
+            key.subject == identity.subject && key.tenant == identity.tenant
+        })
+    });
+    let Some(row) = owners.next() else { return Ok(()) };
+    if owners.next().is_some() { return Ok(()) }
+    if let Some(mut account) = load_account(&row.id) {
+        if adopt_newer_login(&mut account, local) {
+            save_account_file(&account)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn login_changed(previous: &CodebuddyAccount, next: &CodebuddyAccount) -> bool {
+    previous.id == next.id
+        && previous.uid == next.uid
+        && previous.enterprise_id == next.enterprise_id
+        && (previous.access_token != next.access_token
+            || previous.refresh_token != next.refresh_token
+            || previous.expires_at.map(expiry_millis) != next.expires_at.map(expiry_millis))
 }
 
 pub(super) fn sync_account_to_default_client(previous: &CodebuddyAccount) -> Result<(), String> {
     let account_id = &previous.id;
     let account = load_account(account_id)
         .ok_or_else(|| format!("CodeBuddy CN 账号不存在: {}", account_id))?;
+    if !login_changed(previous, &account) {
+        return Ok(());
+    }
     let state_db = get_default_codebuddy_cn_state_db_path()
         .ok_or_else(|| "无法定位默认 CodeBuddy CN state.vscdb 路径".to_string())?;
     if !state_db.exists() {
@@ -1235,4 +1341,122 @@ pub fn sync_accounts_to_workbuddy() -> Result<usize, String> {
     }
 
     Ok(synced_count)
+}
+
+#[cfg(test)]
+mod cn_session_tests {
+    use super::*;
+
+    fn fixture() -> CodebuddyAccount {
+        serde_json::from_value(serde_json::json!({
+            "id":"cn-fixture", "uid":"user", "enterprise_id":"team", "email":"cn@example.invalid",
+            "access_token":"saved", "refresh_token":"saved-refresh",
+            "expires_at":chrono::Utc::now().timestamp_millis()+3_600_000,
+            "created_at":1, "last_used":1
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn cn_quota_only_changes_do_not_rewrite_client_credentials() {
+        let mut before = fixture();
+        before.expires_at = Some(1_800_000_000);
+        let mut next = before.clone();
+        next.expires_at = Some(1_800_000_000_000);
+        next.usage_raw = Some(serde_json::json!({"used":42}));
+        assert!(!login_changed(&before, &next));
+        next.refresh_token = Some("rotated".into());
+        assert!(login_changed(&before, &next));
+        next.enterprise_id = None;
+        assert!(!login_changed(&before, &next));
+    }
+
+    #[test]
+    fn rotated_desktop_session_reads_one_complete_generation() {
+        let raw = serde_json::json!({
+            "accessToken":"old","token":"old","refreshToken":"old-refresh","expiresAt":1000,
+            "uid":"old-owner","enterpriseId":"old-team","domain":"old.invalid",
+            "account":{"uid":"current","enterpriseId":"team","email":"current@example.invalid"},
+            "auth":{"accessToken":"updated","refreshToken":"updated-refresh","expiresAt":2000,
+                    "lastRefreshTime":1500,"domain":"current.invalid"}
+        }).to_string();
+        let session = parse_client_session(&raw).unwrap();
+        assert_eq!(session.access_token, "updated");
+        assert_eq!(session.refresh_token.as_deref(), Some("updated-refresh"));
+        assert_eq!(session.uid.as_deref(), Some("current"));
+        assert_eq!(session.enterprise_id.as_deref(), Some("team"));
+        assert_eq!(session.expires_at, Some(2000));
+        assert_eq!(session.domain.as_deref(), Some("current.invalid"));
+    }
+
+    #[test]
+    fn desktop_session_injection_preserves_refresh_lifetime_and_profile() {
+        let mut account = fixture();
+        let now = chrono::Utc::now().timestamp_millis();
+        account.auth_raw = Some(serde_json::json!({"refreshExpiresAt":now+7200000,"lastRefreshTime":now-60000}));
+        account.profile_raw = Some(serde_json::json!({"uid":"user","enterpriseId":"team","type":"enterprise"}));
+        let session: Value = serde_json::from_str(&build_default_client_session_json(&account)).unwrap();
+        assert_eq!(session["auth"]["refreshExpiresAt"], now+7200000);
+        assert_eq!(session["auth"]["lastRefreshTime"], now-60000);
+        assert_eq!(session["account"]["type"], "enterprise");
+        assert_eq!(session["accounts"][0]["uid"], "user");
+        assert!(parse_client_session(r#"{"account":{"uid":"user"}}"#).is_err());
+    }
+
+    #[tokio::test]
+    async fn cn_quota_check_does_not_rotate_a_healthy_session() {
+        let account = fixture();
+        let (source, renew) = refresh_source(&account).await;
+        assert!(!renew);
+        assert_eq!(source.access_token, account.access_token);
+        let mut legacy = account;
+        legacy.expires_at = legacy.expires_at.map(|value| value / 1000);
+        let json = build_default_client_session_json(&legacy);
+        let session: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            session["auth"]["expiresAt"],
+            legacy.expires_at.unwrap() * 1000
+        );
+        assert!((3590..=3600).contains(&session["auth"]["expiresIn"].as_i64().unwrap()));
+        assert_eq!(parse_client_session(&json).unwrap().access_token, "saved");
+    }
+
+    #[test]
+    fn cn_adopts_only_a_newer_complete_session_for_the_same_user_and_tenant() {
+        let mut account = fixture();
+        let mut newer = account.clone();
+        newer.expires_at = newer.expires_at.map(|t| t + 120_000);
+        newer.access_token = "new".into();
+        newer.refresh_token = Some("new-refresh".into());
+        let read = |a: &CodebuddyAccount| {
+            parse_client_session(&build_default_client_session_json(a)).unwrap()
+        };
+        for case in 0..4 {
+            let mut other = newer.clone();
+            match case {
+                0 => other.uid = Some("someone-else".into()),
+                1 => other.enterprise_id = None,
+                2 => other.expires_at = account.expires_at,
+                _ => other.refresh_token = None,
+            }
+            assert!(!adopt_newer_login(&mut account, read(&other)));
+            assert_eq!(account.access_token, "saved");
+        }
+        assert!(adopt_newer_login(&mut account, read(&newer)));
+        assert_eq!(account.access_token, "new");
+        assert_eq!(account.refresh_token, newer.refresh_token);
+        assert_eq!(account.email, "cn@example.invalid");
+    }
+
+    #[tokio::test]
+    async fn cn_concurrent_refresh_is_shared_only_within_an_account_and_can_retry() {
+        let a = share_refresh("cn-a", async { Err("offline".into()) });
+        let b = share_refresh("cn-a", async { panic!("duplicate refresh") });
+        let c = share_refresh("cn-b", async { Ok(fixture()) });
+        let (a, b, c) = tokio::join!(a, b, c);
+        assert_eq!(a.unwrap_err(), "offline");
+        assert_eq!(b.unwrap_err(), "offline");
+        assert!(c.is_ok());
+        assert!(share_refresh("cn-a", async { Ok(fixture()) }).await.is_ok());
+    }
 }

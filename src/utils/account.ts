@@ -7,10 +7,32 @@ import {
   getAntigravityModelDisplayName,
 } from './antigravityModels';
 
+export const UNIFIED_OAUTH_CLIENT_KEY = 'antigravity_unified';
+export const FLEXIBLE_API_SCOPE = 'https://www.googleapis.com/auth/flexible-api';
+
+export function isAntigravityUnifiedOAuth(account?: Account | null): boolean {
+  if (!account) return false;
+  if (account.token?.oauth_client_key?.trim().toLowerCase() === UNIFIED_OAUTH_CLIENT_KEY) return true;
+  const scopes = account.token?.granted_scopes?.trim().toLowerCase();
+  return Boolean(scopes && scopes.split(/\s+/).some((scope) => scope === FLEXIBLE_API_SCOPE));
+}
+
+export function isAntigravityQuotaUnsupported(account?: Account | null): boolean {
+  return Boolean(
+    account?.quota?.quota_unsupported
+    || account?.agy_quota_check?.error?.reason === 'ANTIGRAVITY_QUOTA_UNSUPPORTED'
+    || account?.quota_error?.reason === 'ANTIGRAVITY_QUOTA_UNSUPPORTED',
+  );
+}
+
 export function getAntigravityQuotaRefreshError(account: Account) {
   const error = account.quota_error;
   const check = account.agy_quota_check;
   if (!error?.message || check?.fallback_succeeded) return undefined;
+  if (
+    error.reason === 'ANTIGRAVITY_QUOTA_UNSUPPORTED' ||
+    check?.error?.reason === 'ANTIGRAVITY_QUOTA_UNSUPPORTED'
+  ) return undefined;
 
   // Older versions could save a missing CLI as the account's quota error.
   if (!check && (
@@ -97,13 +119,12 @@ export function getQuotaClass(percentage: number): string {
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
-export function formatResetTime(resetTime: string, t: Translate): string {
+export function formatResetTime(resetTime: string, t: Translate, nowMs: number = Date.now()): string {
   if (!resetTime) return '';
   try {
     const reset = new Date(resetTime);
     if (Number.isNaN(reset.getTime())) return '';
-    const now = new Date();
-    const diffMs = reset.getTime() - now.getTime();
+    const diffMs = reset.getTime() - nowMs;
     if (diffMs <= 0) return t('common.shared.quota.resetDone');
 
     const totalMinutes = Math.floor(diffMs / (1000 * 60));
@@ -137,9 +158,9 @@ export function formatResetTimeAbsolute(resetTime: string): string {
   return `${month}/${day} ${hours}:${minutes}`;
 }
 
-export function formatResetTimeDisplay(resetTime: string, t: Translate): string {
+export function formatResetTimeDisplay(resetTime: string, t: Translate, nowMs: number = Date.now()): string {
   const resetDone = t('common.shared.quota.resetDone');
-  const relative = formatResetTime(resetTime, t);
+  const relative = formatResetTime(resetTime, t, nowMs);
   const absolute = formatResetTimeAbsolute(resetTime);
   if (!relative && !absolute) return '';
   if (relative === resetDone) return relative;

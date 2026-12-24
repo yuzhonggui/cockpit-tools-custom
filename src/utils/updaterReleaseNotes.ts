@@ -127,8 +127,15 @@ function getStringFromRawJson(raw: Record<string, unknown>, key: string): string
 export function resolveUpdaterDownloadUrl(
   version: string,
   rawJson?: Record<string, unknown>,
+  windowsPortable = false,
   repository: string | undefined = import.meta.env?.VITE_COCKPIT_UPDATER_REPO,
 ): string {
+  const repo = updaterRepo(repository);
+  const releases = `https://github.com/${repo}/releases`;
+  if (windowsPortable && repo === DEFAULT_REPO) {
+    const tag = encodeURIComponent(version.trim().replace(/^v/, ''));
+    return `${releases}/download/v${tag}/Cockpit.Tools_${tag}_x64-portable.zip`;
+  }
   const raw = rawJson ?? {};
   const preferredKeys = ['html_url', 'download_url', 'url', 'details_url'];
   for (const key of preferredKeys) {
@@ -138,8 +145,6 @@ export function resolveUpdaterDownloadUrl(
     }
   }
 
-  const repo = updaterRepo(repository);
-  const releases = `https://github.com/${repo}/releases`;
   const safeVersion = version.trim();
   // Custom tags contain a run number that cannot be inferred from the app version.
   if (!safeVersion || repo !== DEFAULT_REPO) {

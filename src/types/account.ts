@@ -63,6 +63,7 @@ export interface QuotaData {
     models: ModelQuota[];
     last_updated: number;
     queried_with_agy?: boolean;
+    quota_unsupported?: boolean;
     quota_data_stale?: boolean;
     quota_summary_stale?: boolean;
     quota_summary_updated_at?: number;
@@ -83,6 +84,8 @@ export interface AgyQuotaCheck {
 
 interface AgyQuotaError {
     reason: string;
+    validation_url?: string;
+    appeal_url?: string;
     detail?: string;
     exit_code?: number;
     cli?: AgyCliDiagnostic;

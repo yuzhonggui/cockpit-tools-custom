@@ -833,6 +833,9 @@ fn native_catalog(
                 if key.is_some_and(|key| key.provider_gateway.is_some())
                     && !exposed.eq_ignore_ascii_case(upstream)
                 {
+                    if let Some(fields) = model.as_object_mut() {
+                        codex_protocol::apply_routed_gpt_instructions(fields, upstream);
+                    }
                     apply_provider_upstream_context(model, upstream);
                 }
                 model["prefer_websockets"] = json!(native_catalog_prefers_websockets(
@@ -932,7 +935,12 @@ async fn native_model_catalog_snapshot(host:&NativeHostBridge, caller:&native_co
                 .map(|route| route.provider_account_id.clone()),
         );
     }
-    ids.extend(collection.image_generation_account_ids.iter().cloned());
+    let scoped_image_ids = native_scoped_image_account_ids(
+        collection,
+        key,
+        host.profile_dir.is_some(),
+    );
+    ids.extend(scoped_image_ids.iter().cloned());
     ids.sort();
     ids.dedup();
     let loaded = host.load_accounts(ids).await?;
@@ -973,6 +981,7 @@ async fn native_model_catalog_snapshot(host:&NativeHostBridge, caller:&native_co
         } else {
             &raw_accounts
         },
+        host.profile_dir.is_some(),
     );
     Ok((catalog,accounts))
 }
@@ -1077,7 +1086,9 @@ async fn native_select_candidate<'a>(
     let Err(error) = &first else {
         return first;
     };
-    let max_wait = Duration::from_millis(host.collection().await?.max_retry_interval_ms);
+    let max_wait = crate::modules::codex_native_api::contract::recoverable_route_cooldown_wait_limit(
+        Duration::from_millis(host.collection().await?.max_retry_interval_ms),
+    );
     let wait = error.owner_quota.as_ref().map_or(error.retry_after, |quota| quota.wait);
     if let Some(wait) = wait.filter(|wait| !wait.is_zero() && *wait <= max_wait) {
         if matches!(
@@ -1907,8 +1918,18 @@ fn native_cooldown_error(
     // Codex sleeps through Retry-After even when the gateway has spent its
     // retry budget. Keep longer waits as recovery information in the body.
     let mut error = native_error(503, code, message);
+    let effective_max = if matches!(
+        code,
+        "account_cooling" | "no_available_account" | "usage_limit_reached"
+    ) {
+        crate::modules::codex_native_api::contract::recoverable_route_cooldown_wait_limit(
+            Duration::from_millis(max_retry_interval_ms),
+        )
+    } else {
+        Duration::from_millis(max_retry_interval_ms)
+    };
     if let Some(wait) = wait {
-        if wait <= Duration::from_millis(max_retry_interval_ms) {
+        if wait <= effective_max {
             error = error.with_retry_after(Some(wait));
         } else {
             error = error.with_error_details(json!({"resets_in_seconds": wait.as_secs().max(1)}));
@@ -2620,15 +2641,12 @@ fn native_append_image_models(
     collection: &CodexLocalAccessCollection,
     key: Option<&CodexLocalAccessApiKey>,
     accounts: &[CodexAccount],
+    profile_scoped: bool,
 ) {
     if collection.image_generation_mode == CodexLocalAccessImageGenerationMode::Disabled {
         return;
     }
-    let image_ids = if collection.image_generation_account_ids.is_empty() {
-        native_scoped_account_ids(collection, key)
-    } else {
-        collection.image_generation_account_ids.clone()
-    };
+    let image_ids = native_scoped_image_account_ids(collection, key, profile_scoped);
     let Some(data) = catalog.get_mut("data").and_then(Value::as_array_mut) else {
         return;
     };

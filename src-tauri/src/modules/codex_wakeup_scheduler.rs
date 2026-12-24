@@ -1,5 +1,5 @@
 use crate::models::codex::CodexQuota;
-use crate::modules::codex_wakeup::QuotaResetPlan;
+use crate::modules::codex_wakeup::{is_staggered_quota_reset, stagger, QuotaResetPlan};
 use crate::modules::{codex_account, codex_local_access, codex_wakeup, logger};
 use chrono::{DateTime, Datelike, Local, TimeZone};
 use std::collections::{HashMap, HashSet};
@@ -70,6 +70,7 @@ struct QuotaResetTiming {
     plan: Option<QuotaResetPlan>,
     due: Option<i64>,
     next: Option<i64>,
+    blocked: HashMap<String, i64>,
 }
 
 fn quota_reset_timing(task: &codex_wakeup::CodexWakeupTask, now: i64) -> QuotaResetTiming {
@@ -77,6 +78,7 @@ fn quota_reset_timing(task: &codex_wakeup::CodexWakeupTask, now: i64) -> QuotaRe
         plan: None,
         due: None,
         next: None,
+        blocked: HashMap::new(),
     };
     let pool;
     let account_ids = if task.use_api_service_pool {
@@ -110,8 +112,14 @@ fn quota_reset_timing(task: &codex_wakeup::CodexWakeupTask, now: i64) -> QuotaRe
     } else {
         codex_account::load_indexed_accounts_by_ids(account_ids)
     };
-    let delay = i64::from(task.schedule.quota_reset_delay_minutes.unwrap_or(0)) * 60;
     let after = task.last_run_at.unwrap_or(task.created_at);
+    // Compare each scheduled event with the last exhausted window, even on a late tick.
+    for account in &accounts {
+        if let Some(reset) = codex_local_access::known_quota_reset_at(account, after) {
+            timing.blocked.insert(account.id.clone(), reset);
+        }
+    }
+    let delay = i64::from(task.schedule.quota_reset_delay_minutes.unwrap_or(0)) * 60;
     let observed = accounts.iter().flat_map(|account| {
         let quota = account.quota.as_ref();
         [
@@ -139,6 +147,9 @@ fn quota_reset_timing(task: &codex_wakeup::CodexWakeupTask, now: i64) -> QuotaRe
         let Some(due) = reset_at.checked_add(delay) else {
             continue;
         };
+        if timing.blocked.get(account_id).is_some_and(|reset| due < *reset) {
+            continue;
+        }
         if due <= now {
             timing.due = Some(timing.due.map_or(due, |current| current.max(due)));
         } else {
@@ -148,10 +159,26 @@ fn quota_reset_timing(task: &codex_wakeup::CodexWakeupTask, now: i64) -> QuotaRe
             timing.plan = Some(QuotaResetPlan { account_id: account_id.into(), primary, reset_at });
         }
     }
+    // Another member can trigger the batch while this account is still blocked.
+    timing.blocked.retain(|_, reset| *reset > now);
     timing
 }
 
-pub(super) fn current_due_at(
+pub(super) fn due_with_quota_blocks(
+    task: &codex_wakeup::CodexWakeupTask,
+    now: DateTime<Local>,
+) -> (Option<i64>, HashMap<String, i64>) {
+    if task.schedule.kind == "quota_reset" {
+        if is_staggered_quota_reset(task) {
+            return (None, HashMap::new());
+        }
+        let timing = quota_reset_timing(task, now.timestamp());
+        return (timing.due, timing.blocked);
+    }
+    (current_due_at(task, now), HashMap::new())
+}
+
+fn current_due_at(
     task: &codex_wakeup::CodexWakeupTask,
     now: DateTime<Local>,
 ) -> Option<i64> {
@@ -188,7 +215,6 @@ pub(super) fn current_due_at(
                 None
             }
         }
-        "quota_reset" => quota_reset_timing(task, now.timestamp()).due,
         "startup" => None,
         _ => None,
     }
@@ -228,6 +254,7 @@ pub fn calculate_next_run_at(task: &codex_wakeup::CodexWakeupTask) -> Option<i64
                 i64::from(task.schedule.interval_hours.unwrap_or(4).max(1)) * 3600;
             Some(task.last_run_at.unwrap_or(task.created_at) + interval_seconds)
         }
+        "quota_reset" if is_staggered_quota_reset(task) => stagger::next_run_at(task, now.timestamp()),
         "quota_reset" => quota_reset_timing(task, now.timestamp()).next,
         "startup" => None,
         _ => None,
@@ -253,6 +280,14 @@ fn active_run_scopes() -> &'static Mutex<HashMap<String, ActiveRunScope>> {
     ACTIVE_RUN_SCOPES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+pub(super) fn cancel_task_scope(task_id: &str) -> Result<(), String> {
+    let scopes = lock_or_recover(active_run_scopes(), "codex wakeup scopes lock");
+    if let Some(active) = scopes.get(task_id) {
+        codex_wakeup::cancel_wakeup_scope(&active.scope)?;
+    }
+    Ok(())
+}
+
 pub fn cancel_disabled_tasks(state: &codex_wakeup::CodexWakeupState) {
     let scopes = lock_or_recover(active_run_scopes(), "codex wakeup scopes lock");
     for (task_id, active) in scopes.iter() {
@@ -270,7 +305,7 @@ pub fn cancel_disabled_tasks(state: &codex_wakeup::CodexWakeupState) {
 struct TaskRunGuard {
     task_id: String,
     scope: String,
-    _lease: std::fs::File,
+    lease: std::fs::File,
 }
 
 impl Drop for TaskRunGuard {
@@ -278,7 +313,37 @@ impl Drop for TaskRunGuard {
         lock_or_recover(active_run_scopes(), "codex wakeup scopes lock").remove(&self.task_id);
         let _ = codex_wakeup::release_wakeup_scope(&self.scope);
         unmark_running(&self.task_id);
+        // An inherited descriptor can keep a flock alive after this handle
+        // closes. End this task's ownership explicitly before returning.
+        if let Err(error) = fs2::FileExt::unlock(&self.lease) {
+            logger::log_warn(&format!("[CodexWakeup] Failed to release task lease: {error}"));
+        }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn completed_wakeup_releases_the_task_lease_even_if_another_descriptor_is_open() {
+    use fs2::FileExt;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let lease = file.reopen().unwrap();
+    lease.try_lock_exclusive().unwrap();
+    let inherited = lease.try_clone().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    assert!(mark_running(&id));
+    let guard = TaskRunGuard {
+        task_id: id.clone(),
+        scope: id.clone(),
+        lease,
+    };
+    let next = file.reopen().unwrap();
+    assert!(next.try_lock_exclusive().is_err());
+    drop(guard);
+    next.try_lock_exclusive().expect("the finished task should no longer own the file lock");
+    assert!(mark_running(&id));
+    unmark_running(&id);
+    drop(inherited);
+    assert!(file.reopen().unwrap().try_lock_exclusive().is_err());
 }
 
 pub async fn run_task_now(
@@ -325,12 +390,17 @@ async fn refresh_after_wakeup(
     refreshed
 }
 
+enum ScheduledRun {
+    Due(i64),
+    Stagger,
+}
+
 async fn run_task(
     app: Option<&AppHandle>,
     task_id: &str,
     trigger_type: &str,
     run_id: Option<String>,
-    due_at: Option<i64>,
+    scheduled: Option<ScheduledRun>,
 ) -> Result<Option<codex_wakeup::CodexWakeupBatchResult>, String> {
     let lease_task = task_id.to_string();
     let Some(lease) = codex_wakeup::run_state_task(move || {
@@ -345,7 +415,7 @@ async fn run_task(
     let _guard = TaskRunGuard {
         task_id: task_id.to_string(),
         scope: scope.clone(),
-        _lease: lease,
+        lease,
     };
     let cancel_flag =
         codex_wakeup::resolve_cancel_flag(Some(&scope))?.ok_or("CODEX_WAKEUP_CANCEL_SCOPE")?;
@@ -361,24 +431,73 @@ async fn run_task(
     // Register cancellation first, then re-read enabled state while claiming.
     // A disable racing either side of the claim therefore cannot be lost.
     let claim_task = task_id.to_string();
-    let Some(task) = codex_wakeup::run_state_task(move || {
-        codex_wakeup::claim_task_run(&claim_task, due_at, require_enabled)
-    }).await? else {
-        return Ok(None);
+    let (task, stagger_claim, blocked) = match scheduled {
+        Some(ScheduledRun::Stagger) => {
+            match codex_wakeup::run_state_task(move || stagger::tick(&claim_task)).await? {
+                stagger::Tick::Dispatch(task, claim) => (*task, Some(claim), HashMap::new()),
+                stagger::Tick::Idle => return Ok(None),
+                stagger::Tick::Changed => {
+                    drop(_guard);
+                    if let Some(app) = app {
+                        let _ = app.emit("codex://wakeup-task-finished", ());
+                    }
+                    return Ok(None);
+                }
+            }
+        }
+        other => {
+            if other.is_none() && trigger_type == "manual_task" {
+                let manual_task = claim_task.clone();
+                if let Some((task, claim)) =
+                    codex_wakeup::run_state_task(move || stagger::start_manual_round(&manual_task))
+                        .await?
+                {
+                    (task, Some(claim), HashMap::new())
+                } else {
+                    let Some((task, blocked)) = codex_wakeup::run_state_task(move || {
+                        codex_wakeup::claim_task_run(&claim_task, None, require_enabled)
+                    })
+                    .await?
+                    else {
+                        return Ok(None);
+                    };
+                    (task, None, blocked)
+                }
+            } else {
+                let due_at = if let Some(ScheduledRun::Due(at)) = other {
+                    Some(at)
+                } else {
+                    None
+                };
+                let Some((task, blocked)) = codex_wakeup::run_state_task(move || {
+                    codex_wakeup::claim_task_run(&claim_task, due_at, require_enabled)
+                })
+                .await?
+                else {
+                    return Ok(None);
+                };
+                (task, None, blocked)
+            }
+        }
     };
     let context = codex_wakeup::TaskRunContext {
+        stagger_claim_id: stagger_claim.as_ref().map(|claim| claim.id.clone()),
         trigger_type: trigger_type.to_string(),
         task_id: Some(task.id.clone()),
         task_name: Some(task.name.clone()),
     };
     let result = async {
         let mut batch_task = task.clone();
+        if let Some(claim) = &stagger_claim {
+            batch_task.account_ids = vec![claim.account_id.clone()];
+        }
         if task.use_api_service_pool {
             batch_task.account_ids = codex_wakeup::run_state_task(codex_wakeup::resolve_pool_wakeup_account_ids).await?;
             if batch_task.account_ids.is_empty() {
                 return Err("CODEX_WAKEUP_POOL_EMPTY".to_string());
             }
         }
+        batch_task.account_ids.retain(|id| !blocked.contains_key(id));
         Box::pin(crate::modules::codex_wakeup_confirmation::dispatch(
             app, &batch_task, require_enabled, cancel_flag, async {
                 let mut ids = batch_task.account_ids.clone();
@@ -407,13 +526,19 @@ async fn run_task(
     }.await;
 
     let completed = task.clone();
+    let stagger_id = stagger_claim.as_ref().map(|claim| claim.account_id.clone());
     let (result, update_result) = codex_wakeup::run_state_task(move || {
+        if let Some(claim) = stagger_claim {
+            let success = result.as_ref().is_ok_and(|batch| batch.success_count == 1);
+            stagger::finish_claim(&claim, success)?;
+        }
         let update = match &result {
             Ok(batch) => codex_wakeup::update_task_after_run(&completed, &batch.records),
             Err(error) => codex_wakeup::mark_task_run_failed(&completed, error),
         };
         Ok((result, update))
     }).await?;
+    drop(_guard);
     if let Err(error) = update_result {
         logger::log_warn(&format!("[CodexWakeup] 更新任务执行结果失败: {}", error));
     } else if let Some(app) = app {
@@ -429,7 +554,9 @@ async fn run_task(
     if let Some(batch) = result.as_ref().ok().filter(|_| quota_reset || task.use_api_service_pool) {
         let successful: Vec<_> = batch.records.iter().filter(|record| record.success)
             .map(|record| record.account_id.clone()).collect();
-        let ids = if task.use_api_service_pool {
+        let ids = if let Some(id) = stagger_id {
+            vec![id]
+        } else if task.use_api_service_pool {
             successful.clone()
         } else {
             task.account_ids.clone()
@@ -624,13 +751,17 @@ async fn run_scheduler_once(app: &AppHandle) {
             let mut plans = Vec::new();
             let due = state.tasks.iter().filter(|task| task.enabled).filter_map(|task| {
                 if task.schedule.kind != "quota_reset" {
-                    return current_due_at(task, now).map(|due| (task.id.clone(), due, false));
+                    return current_due_at(task, now).map(|due| (task.id.clone(), ScheduledRun::Due(due), false));
+                }
+                if is_staggered_quota_reset(task) {
+                    // Even while waiting for the next item, check for a newer anchor reset.
+                    return Some((task.id.clone(), ScheduledRun::Stagger, true));
                 }
                 let timing = quota_reset_timing(task, now.timestamp());
                 if task.quota_reset_plan != timing.plan {
                     plans.push((task, timing.plan));
                 }
-                timing.due.map(|due| (task.id.clone(), due, true))
+                timing.due.map(|due| (task.id.clone(), ScheduledRun::Due(due), true))
             }).collect::<Vec<_>>();
             if !plans.is_empty() {
                 if let Err(error) = codex_wakeup::save_quota_reset_plans(plans) {
@@ -651,7 +782,7 @@ async fn run_scheduler_once(app: &AppHandle) {
     };
 
     cancel_disabled_tasks(&state);
-    for (task_id, due_at, quota_reset) in due_tasks {
+    for (task_id, scheduled, quota_reset) in due_tasks {
         if lock_or_recover(running_tasks(), "codex wakeup running tasks lock").contains(&task_id) {
             continue;
         }
@@ -669,7 +800,7 @@ async fn run_scheduler_once(app: &AppHandle) {
                 &task_id,
                 &trigger_type,
                 None,
-                Some(due_at),
+                Some(scheduled),
             ))
             .await;
             if let Err(err) = result {

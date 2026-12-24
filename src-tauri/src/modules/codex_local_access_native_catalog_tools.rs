@@ -29,7 +29,7 @@ fn native_apply_catalog_route_contract(
         // Any of these routes can be selected for the next turn. Never let the
         // first account's metadata mask an incompatible member of this key's pool.
         if search != Some(false) {
-            if let Some(flag) = native_route_tool_search(plan, account, &upstream, remote_templates)
+            if let Some(flag) = native_route_tool_search(collection, plan, account, &upstream, remote_templates)
             {
                 search = Some(flag);
             }
@@ -37,6 +37,9 @@ fn native_apply_catalog_route_contract(
     }
     if let Some(flag) = search {
         model["supports_search_tool"] = json!(flag);
+        if flag && !all_official && model["tool_mode"].is_null() {
+            model["tool_mode"] = json!("direct");
+        }
     }
     if !routed || !all_official {
         codex_protocol::project_public_responses_model(model);
@@ -82,6 +85,7 @@ fn provider_tool_search(base: &str, key: &str, protocol: &str, upstream: &str) -
 }
 
 fn native_route_tool_search(
+    collection: &CodexLocalAccessCollection,
     plan: &NativeModelRoutePlan,
     account: &CodexAccount,
     upstream: &str,
@@ -110,6 +114,18 @@ fn native_route_tool_search(
     }
     if let Some(row) = remote_templates.get(&(account.id.clone(), upstream.to_owned())) {
         return row["supports_search_tool"].as_bool();
+    }
+    // Client tool search is converted to ordinary function calls on this
+    // route. This never enables hosted search or changes Responses passthrough.
+    if account.api_wire_api.as_deref() == Some("chat_completions")
+        && collection.gateway_mode == CodexLocalAccessGatewayMode::Native
+    {
+        if let Some(declared) = native_capability_support(collection, account, upstream, "tool_search_client") {
+            return Some(declared == CodexLocalAccessCapabilitySupport::Supported);
+        }
+        if collection.chat_client_tool_search {
+            return Some(true);
+        }
     }
     provider_tool_search(
         account.api_base_url.as_deref().unwrap_or_default(),
@@ -313,7 +329,10 @@ fn native_apply_profile_catalog_capabilities(
     if !collection.antigravity_account_models.is_empty() || !collection.workbuddy_account_models.is_empty() {
         acp_windows::restore();
     }
-    append_acp_pool_catalog(catalog, collection, key);
+    // A mixed gateway owns its namespaces, including names shared with ACP.
+    if key.is_none_or(|key| key.model_routing.is_none()) {
+        append_acp_pool_catalog(catalog, collection, key);
+    }
 }
 
 fn profile_catalog_account_ids(
@@ -348,6 +367,18 @@ fn retain_custom_profile_acp_models(
     }
 }
 
+fn attached_catalog_connection(doc: &Document) -> Option<(&str, &str)> {
+    let provider = doc
+        .get("model_providers")?
+        .as_table()?
+        .get(CODEX_LOCAL_ACCESS_RUNTIME_PROVIDER_ID)?
+        .as_table()?;
+    Some((
+        provider.get("base_url")?.as_str()?,
+        provider.get("experimental_bearer_token")?.as_str()?,
+    ))
+}
+
 /// Apply the actual key's route capabilities when the user saves model management
 /// or the versioned catalog is rebuilt. Never borrow another profile/key's scope.
 /// Runs in the existing blocking catalog writer, without starting a gateway.
@@ -370,18 +401,7 @@ pub(crate) fn apply_attached_catalog_route_capabilities(
     // The active scoped route may establish support below. Without a matching
     // listener and key, do not inherit a private protocol from a model slug.
     codex_protocol::project_public_responses_catalog(catalog);
-    let Some(provider) = doc
-        .get("model_providers")
-        .and_then(|item| item.as_table())
-        .and_then(|providers| providers.get(CODEX_LOCAL_ACCESS_RUNTIME_PROVIDER_ID))
-        .and_then(|provider| provider.as_table())
-    else {
-        return Ok(());
-    };
-    let Some(token) = provider
-        .get("experimental_bearer_token")
-        .and_then(|item| item.as_str())
-    else {
+    let Some((base_url, token)) = attached_catalog_connection(doc) else {
         return Ok(());
     };
     let Some(content) = read_optional_profile_file(&local_access_file_path()?)? else {
@@ -389,10 +409,7 @@ pub(crate) fn apply_attached_catalog_route_capabilities(
     };
     let collection: CodexLocalAccessCollection =
         serde_json::from_str(&content).map_err(|error| error.to_string())?;
-    if !profile_base_url_matches(
-        provider.get("base_url").and_then(|item| item.as_str()),
-        &build_collection_base_url(&collection),
-    ) {
+    if !profile_base_url_matches(Some(base_url), &build_collection_base_url(&collection)) {
         return Ok(());
     }
     let Some(resolved_key) = resolve_collection_api_key(&collection, token) else {
@@ -458,6 +475,108 @@ pub(crate) fn apply_attached_catalog_route_capabilities(
     Ok(())
 }
 
+// A profile can spend up to 30 seconds loading accounts. Saving a rule should
+// not wait on every attached profile. Coalesce saves and read the latest rules
+// again if a change arrives while the current pass is writing.
+fn schedule_account_rule_catalog_refresh() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static PENDING: AtomicUsize = AtomicUsize::new(0);
+    if PENDING.fetch_add(1, Ordering::AcqRel) != 0 {
+        return;
+    }
+    tauri::async_runtime::spawn(async {
+        loop {
+            let batch = PENDING.load(Ordering::Acquire);
+            let result = tokio::task::spawn_blocking(move || {
+                let Some(collection) = gateway_runtime().blocking_lock().collection.clone() else {
+                    return;
+                };
+                if !collection.enabled
+                    || collection.gateway_mode != CodexLocalAccessGatewayMode::Native
+                {
+                    return;
+                }
+                for profile in collect_local_access_routing_sync_dirs(&collection) {
+                    if PENDING.load(Ordering::Acquire) != batch {
+                        break;
+                    }
+                    if let Err(error) = refresh_account_rule_catalog(&profile, &collection) {
+                        logger::log_codex_api_warn(&format!(
+                            "[CodexLocalAccess] 刷新账号模型规则目录失败: {}: {error}",
+                            profile.display()
+                        ));
+                    }
+                }
+            })
+            .await;
+            if let Err(error) = result {
+                logger::log_codex_api_warn(&format!(
+                    "[CodexLocalAccess] 模型目录刷新任务失败: {error}"
+                ));
+            }
+            if PENDING.fetch_sub(batch, Ordering::AcqRel) == batch {
+                break;
+            }
+        }
+    });
+}
+
+// A rule save must not rebind the profile to the service's default key.
+fn refresh_account_rule_catalog(
+    profile: &Path,
+    collection: &CodexLocalAccessCollection,
+) -> Result<(), String> {
+    if !collection.enabled || !profile.join(CODEX_MANAGED_MODEL_CATALOG_FILE).is_file() {
+        return Ok(());
+    }
+    let _lease = codex_account::try_acquire_profile_mutation_lease(profile, "api-model-rules")?;
+    let Some(text) = read_optional_profile_file(&profile_config_path(profile))? else {
+        return Ok(());
+    };
+    let doc = crate::modules::codex_config_format::read_codex_config_doc_from_str(&text)?;
+    if doc.get("model_provider").and_then(|v| v.as_str())
+        != Some(CODEX_LOCAL_ACCESS_RUNTIME_PROVIDER_ID)
+        || !doc
+            .get("model_catalog_json")
+            .and_then(|v| v.as_str())
+            .is_some_and(|path| {
+                codex_account::catalog_ref_targets_profile_file(
+                    path,
+                    profile,
+                    CODEX_MANAGED_MODEL_CATALOG_FILE,
+                )
+            })
+    {
+        return Ok(());
+    }
+    let Some((base_url, token)) = attached_catalog_connection(&doc) else {
+        return Ok(());
+    };
+    if !profile_base_url_matches(Some(base_url), &build_collection_base_url(collection))
+        || resolve_collection_api_key(collection, token).is_none()
+    {
+        return Ok(());
+    }
+    tokio::runtime::Handle::current().block_on(native_sync_profile_catalog_tool_capabilities(
+        profile, collection, token, &[],
+    ))
+}
+
+async fn native_profile_catalog_accounts(
+    collection: &CodexLocalAccessCollection,
+    key: Option<&CodexLocalAccessApiKey>,
+    known_accounts: &[CodexAccount],
+) -> Result<Vec<CodexAccount>, String> {
+    let mut ids = profile_catalog_account_ids(collection, key);
+    ids.retain(|id| !known_accounts.iter().any(|account| &account.id == id));
+    let mut accounts = timeout(Duration::from_secs(30), native_load_accounts(ids))
+        .await
+        .map_err(|_| "NATIVE_CATALOG_ACCOUNTS_TIMEOUT".to_string())?
+        .map_err(|error| error.message)?;
+    accounts.extend_from_slice(known_accounts);
+    Ok(accounts)
+}
+
 /// Runs after existing catalog/experimental writers. Reading credentials uses
 /// the established bounded worker pool; this path does not start a listener or
 /// call any upstream service. The actual file update stays on a blocking worker.
@@ -474,13 +593,7 @@ async fn native_sync_profile_catalog_tool_capabilities(
         .api_keys
         .iter()
         .find(|key| key.enabled && key.key.trim() == api_key.trim());
-    let mut ids = profile_catalog_account_ids(collection, key);
-    ids.retain(|id| !known_accounts.iter().any(|account| &account.id == id));
-    let mut accounts = timeout(Duration::from_secs(30), native_load_accounts(ids))
-        .await
-        .map_err(|_| "NATIVE_CATALOG_ACCOUNTS_TIMEOUT".to_string())?
-        .map_err(|error| error.message)?;
-    accounts.extend_from_slice(known_accounts);
+    let accounts = native_profile_catalog_accounts(collection, key, known_accounts).await?;
     let collection = collection.clone();
     let key = key.cloned();
     let path = profile.join(CODEX_MANAGED_MODEL_CATALOG_FILE);
@@ -670,4 +783,147 @@ fn regression_mixed_vision_and_disabled_image_tools() {
             assert_eq!(row["input_modalities"].as_array().unwrap().iter().any(|v| v == "image"), vision, "excluded={excluded}");
         }
     }
+}
+
+#[test]
+fn native_prepare_image_body_preserves_client_image_function_for_chat_images_only_and_lite() {
+    let mut pool: CodexLocalAccessCollection = serde_json::from_value(json!({
+        "enabled": true, "port": 1455, "apiKey": "fixture-key",
+        "accountIds": ["oauth"], "createdAt": 1, "updatedAt": 1
+    }))
+    .unwrap();
+    let mut account = CodexAccount::new(
+        "oauth".into(),
+        "fixture@example.invalid".into(),
+        crate::models::codex::CodexTokens {
+            access_token: "fixture".into(),
+            refresh_token: None,
+            id_token: "fixture".into(),
+        },
+    );
+    account.plan_type = Some("plus".into());
+    pool.image_generation_mode = CodexLocalAccessImageGenerationMode::Enabled;
+
+    let body = json!({
+        "model": "gpt-6.3-astra",
+        "tools": [
+            {"type": "image_generation", "output_format": "png"},
+            {"type": "namespace", "name": "image_gen", "tools": [{"name": "imagegen"}, {"name": "inspect"}]},
+            {"type": "function", "name": "shell"}
+        ],
+        "input": [
+            {"type": "additional_tools", "tools": [{"name": "image_gen.imagegen"}, {"name": "helper"}]},
+            {"type": "input_text", "text": "edit image"}
+        ],
+        "tool_choice": {"type": "function", "namespace": "image_gen", "name": "imagegen"}
+    });
+
+    // 1. Default x-agtools-disable-image-generation: chat strips hosted tool but keeps client image_gen.imagegen
+    let mut chat_headers = axum::http::HeaderMap::new();
+    chat_headers.insert(
+        axum::http::HeaderName::from_static("x-agtools-disable-image-generation"),
+        axum::http::HeaderValue::from_static("chat"),
+    );
+    let result = native_prepare_image_body(&pool, &account, &chat_headers, body.clone(), false, false);
+    assert_eq!(result["tools"], json!([
+        {"type": "namespace", "name": "image_gen", "tools": [{"name": "imagegen"}, {"name": "inspect"}]},
+        {"type": "function", "name": "shell"}
+    ]));
+    assert_eq!(result["input"][0]["tools"], json!([{"name": "image_gen.imagegen"}, {"name": "helper"}]));
+    assert_eq!(result["tool_choice"], body["tool_choice"]);
+
+    // 2. ImagesOnly mode & Responses Lite header also keep client image_gen.imagegen
+    let mut images_only_pool = pool.clone();
+    images_only_pool.image_generation_mode = CodexLocalAccessImageGenerationMode::ImagesOnly;
+    let res_only = native_prepare_image_body(&images_only_pool, &account, &Default::default(), body.clone(), false, false);
+    assert!(res_only["tools"].as_array().unwrap().iter().all(|t| t["type"] != "image_generation"));
+    assert_eq!(res_only["tools"][0]["tools"], json!([{"name": "imagegen"}, {"name": "inspect"}]));
+    assert_eq!(res_only["tool_choice"], body["tool_choice"]);
+
+    let mut lite_headers = axum::http::HeaderMap::new();
+    lite_headers.insert(
+        axum::http::HeaderName::from_static("x-openai-internal-codex-responses-lite"),
+        axum::http::HeaderValue::from_static("true"),
+    );
+    let res_lite = native_prepare_image_body(&pool, &account, &lite_headers, body.clone(), false, false);
+    assert!(res_lite["tools"].as_array().unwrap().iter().all(|t| t["type"] != "image_generation"));
+    assert_eq!(res_lite["tools"][0]["tools"], json!([{"name": "imagegen"}, {"name": "inspect"}]));
+    assert_eq!(res_lite["tool_choice"], body["tool_choice"]);
+
+    // 3. Global disabled (mode or header) strips both hosted and client image functions + tool_choice
+    let mut disabled_pool = pool.clone();
+    disabled_pool.image_generation_mode = CodexLocalAccessImageGenerationMode::Disabled;
+    let res_disabled = native_prepare_image_body(&disabled_pool, &account, &Default::default(), body.clone(), false, false);
+    assert_eq!(res_disabled["tools"], json!([
+        {"type": "namespace", "name": "image_gen", "tools": [{"name": "inspect"}]},
+        {"type": "function", "name": "shell"}
+    ]));
+    assert_eq!(res_disabled["input"][0]["tools"], json!([{"name": "helper"}]));
+    assert!(res_disabled.get("tool_choice").is_none());
+
+    let mut disable_headers = axum::http::HeaderMap::new();
+    disable_headers.insert(
+        axum::http::HeaderName::from_static("x-agtools-disable-image-generation"),
+        axum::http::HeaderValue::from_static("true"),
+    );
+    let res_header_disabled = native_prepare_image_body(&pool, &account, &disable_headers, body.clone(), false, false);
+    assert_eq!(res_header_disabled["tools"][0]["tools"], json!([{"name": "inspect"}]));
+    assert!(res_header_disabled.get("tool_choice").is_none());
+
+    // 4. Chat account Disabled with separate dedicated image source keeps client image_gen.imagegen on chat turn
+    let mut split_pool = pool.clone();
+    split_pool.account_ids = vec!["chat".into(), "oauth".into()];
+    split_pool.image_generation_account_ids = vec!["oauth".into()];
+    split_pool.image_generation_account_policies.insert("chat".into(), CodexLocalAccessImageGenerationPolicy::Disabled);
+    split_pool.image_generation_account_policies.insert("oauth".into(), CodexLocalAccessImageGenerationPolicy::Enabled);
+    let mut chat_account = account.clone();
+    chat_account.id = "chat".into();
+    let res_split = native_prepare_image_body(&split_pool, &chat_account, &chat_headers, body.clone(), false, false);
+    assert!(res_split["tools"].as_array().unwrap().iter().all(|t| t["type"] != "image_generation"));
+    assert_eq!(res_split["tools"][0]["tools"], json!([{"name": "imagegen"}, {"name": "inspect"}]));
+    assert_eq!(res_split["tool_choice"], body["tool_choice"]);
+}
+
+#[test]
+fn chat_discovery_uses_client_declarations_for_live_and_attached_catalogs() {
+    let mut pool: CodexLocalAccessCollection = serde_json::from_value(json!({
+        "enabled":true, "port":1455, "apiKey":"fixture", "accountIds":["chat"],
+        "createdAt":1, "updatedAt":1,
+        "capabilityFallback":{"overrides":[
+            {"accountId":"chat","model":"*","capabilities":{"tool_search_client":"supported"}},
+            {"accountId":"chat","model":"glm-5.3","capabilities":{"tool_search_client":"unsupported"}}
+        ]}
+    })).unwrap();
+    pool.gateway_mode = CodexLocalAccessGatewayMode::Native;
+    let mut chat = CodexAccount::new_api_key(
+        "chat".into(), "fixture@example.invalid".into(), "chat-declared-key".into(),
+        CodexApiProviderMode::Custom, Some("http://127.0.0.1:1/v1".into()),
+        None, None, vec!["glm-5.4".into(), "glm-5.3".into()],
+    );
+    chat.api_wire_api = Some("chat_completions".into());
+    let mut disk = codex_protocol::build_codex_client_models_response(&chat.api_model_catalog);
+    let mut check = |pool: &CodexLocalAccessCollection, chat: &CodexAccount, enabled: bool| {
+        let accounts = std::slice::from_ref(chat);
+        let live = native_catalog(pool, None, accounts).unwrap();
+        native_apply_profile_catalog_capabilities(&mut disk, pool, None, accounts);
+        for source in [&disk, &live] {
+            for (model, expected) in [("glm-5.4", enabled), ("glm-5.3", false)] {
+                let row = source["models"].as_array().unwrap().iter()
+                    .find(|row| row["slug"] == model).unwrap();
+                assert_eq!(row["supports_search_tool"], expected, "{model}");
+                if expected { assert_eq!(row["tool_mode"], "direct"); }
+            }
+        }
+    };
+    check(&pool, &chat, true);
+    chat.api_wire_api = Some("responses".into());
+    check(&pool, &chat, false);
+    chat.api_wire_api = Some("chat_completions".into());
+    pool.capability_fallback.overrides.remove(0);
+    check(&pool, &chat, false);
+    pool.chat_client_tool_search = true;
+    let restored = serde_json::from_value(serde_json::to_value(&pool).unwrap()).unwrap();
+    check(&restored, &chat, true);
+    pool.gateway_mode = CodexLocalAccessGatewayMode::Sidecar;
+    check(&pool, &chat, false);
 }

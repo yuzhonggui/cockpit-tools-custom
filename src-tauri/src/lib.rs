@@ -10,13 +10,15 @@ mod utils;
 mod frontend_smoke;
 #[cfg(target_os = "macos")]
 mod macos_login_restore;
+#[cfg(windows)]
+mod windows_startup;
 
 #[cfg(windows)]
 pub fn try_run_antigravity_background_worker() -> Option<i32> {
     modules::antigravity_background::windows::try_run()
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn try_record_antigravity_ssh_host_key_proof() -> Option<i32> {
     modules::antigravity_ssh::try_record_host_key_proof()
 }
@@ -311,8 +313,8 @@ fn summarize_deep_link_args(args: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn configure_main_window_decorations(config: &mut tauri::Config, is_linux: bool) {
-    if is_linux {
+fn configure_main_window_decorations(config: &mut tauri::Config, disable_decorations: bool) {
+    if disable_decorations {
         if let Some(main) = config.app.windows.iter_mut().find(|window| window.label == "main") {
             main.decorations = false;
         }
@@ -350,7 +352,26 @@ pub fn run() {
 
     // Tauri and the tray's window recreation both read this configuration.
     let mut context = create_app_context();
-    configure_main_window_decorations(context.config_mut(), cfg!(target_os = "linux"));
+    #[cfg(windows)]
+    let mut startup_guard = match windows_startup::acquire(&context.config().identifier) {
+        Ok(Some(guard)) => Some(guard),
+        Ok(None) => {
+            logger::log_warn(
+                "[SingleInstance] Timed out waiting for startup, canceling this launch",
+            );
+            return;
+        }
+        Err(err) => {
+            logger::log_warn(&format!(
+                "[SingleInstance] Startup lock unavailable, falling back to the plugin: {err}"
+            ));
+            None
+        }
+    };
+    configure_main_window_decorations(
+        context.config_mut(),
+        cfg!(any(target_os = "linux", target_os = "windows")),
+    );
     let startup_main_window_state = context
         .config_mut()
         .app
@@ -532,6 +553,7 @@ pub fn run() {
             tauri::async_runtime::spawn(modules::codex_proxy_catalog::auto_refresh_loop());
             tauri::async_runtime::spawn(commands::account::auto_refresh::run(app.handle().clone()));
             tauri::async_runtime::spawn(modules::account_usage_attribution::run());
+            tauri::async_runtime::spawn(modules::t3code_provider_bindings::workbuddy_sync::run());
             modules::codex_reset_automation::schedule_migration();
             tauri::async_runtime::spawn(modules::codex_subscription_refresh::run());
             tauri::async_runtime::spawn(async {
@@ -746,6 +768,10 @@ pub fn run() {
                 startup_external_import_handled
             ));
 
+            #[cfg(windows)]
+            if let Some(main) = app.get_webview_window("main") {
+                modules::main_window_theme::apply_to_window(&main);
+            }
             if defer_windows {
                 #[cfg(target_os = "macos")]
                 if let Some(probe) = window_probe {
@@ -876,6 +902,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::codex_pelican::codex_pelican_start,
             commands::codex_pelican::codex_pelican_retry,
+            commands::codex_pelican::codex_pelican_fingerprint_data_status,
+            commands::codex_pelican::codex_pelican_fingerprint_data_refresh,
+            commands::codex_pelican::codex_pelican_fingerprint_prepare_challenges,
+            commands::codex_pelican::codex_pelican_fingerprint_stop_probe,
             commands::codex_pelican::codex_pelican_active,
             commands::codex_pelican::codex_pelican_get,
             commands::codex_pelican::codex_pelican_history,
@@ -914,6 +944,8 @@ pub fn run() {
             modules::antigravity_ssh::save_antigravity_ssh_sync_config,
             commands::account::antigravity_launch_current,
             commands::account::sync_antigravity_standalone_acp,
+            commands::account::sync_agy_powertools_accounts,
+            commands::account::sync_antigravity_t3code_account,
             commands::account::cli_launch::switch_antigravity_cli,
             commands::account::cli_launch::launch_antigravity_cli,
             commands::account::cli_launch::launch_isolated_antigravity_cli,
@@ -1188,6 +1220,7 @@ pub fn run() {
             commands::system::show_instance_floating_card_window,
             commands::system::get_floating_card_context,
             commands::system::get_local_timezone,
+            commands::system::sync_main_window_theme,
             commands::system::hide_floating_card_window,
             commands::system::hide_current_floating_card_window,
             commands::system::set_floating_card_always_on_top,
@@ -1256,6 +1289,7 @@ pub fn run() {
             commands::announcement::announcement_get_sponsor_module,
             commands::announcement::announcement_force_refresh_sponsor_module,
             commands::announcement::announcement_sync_sponsor_routes,
+            commands::remote_config::remote_config_cached_routes,
             commands::remote_config::remote_config_get_state,
             commands::remote_config::remote_config_force_refresh,
             // Group Commands
@@ -1271,6 +1305,7 @@ pub fn run() {
             commands::codex::list_codex_accounts,
             commands::codex::get_codex_account,
             commands::codex::get_current_codex_account,
+            commands::codex::get_local_codex_display_account_id,
             commands::codex::get_codex_profile_lifetime_tokens,
             commands::codex::get_codex_config_toml_path,
             commands::codex::get_codex_storage_paths,
@@ -1351,6 +1386,7 @@ pub fn run() {
             commands::codex::codex_oauth_open_browser,
             modules::authorization_browser::authorization_open_link,
             commands::codex::codex_oauth_open_incognito_window,
+            commands::codex::codex_oauth_browser_proxy_supported,
             commands::codex::codex_oauth_open_incognito_browser,
             commands::codex::codex_oauth_login_completed,
             commands::codex::codex_oauth_submit_callback_url,
@@ -1441,6 +1477,7 @@ pub fn run() {
             commands::codex::codex_wakeup_pending_confirmations,
             commands::codex::codex_wakeup_respond_confirmation,
             commands::codex::codex_wakeup_run_task,
+            commands::codex::codex_wakeup_cancel_stagger_round,
             commands::codex::codex_wakeup_run_enabled_tasks,
             commands::codex::load_codex_account_groups,
             commands::codex::save_codex_account_groups,
@@ -2059,6 +2096,7 @@ pub fn run() {
             // Codex Instance Commands
             commands::codex_instance::codex_get_instance_defaults,
             commands::codex_instance::codex_list_instances,
+            commands::codex_instance::maintenance::codex_config_maintenance_status,
             commands::codex_instance::codex_get_instance_quick_config,
             commands::codex_instance::codex_save_instance_context_management,
             commands::codex_instance::codex_save_instance_quick_config,
@@ -2147,8 +2185,11 @@ pub fn run() {
         .build(context)
         .expect("error while building tauri application");
 
-    app.run(|app_handle, event| {
+    app.run(move |app_handle, event| {
         match &event {
+            // Ready runs on the acquiring thread, after Tauri creates the configured WebViews.
+            #[cfg(windows)]
+            RunEvent::Ready => drop(startup_guard.take()),
             RunEvent::WindowEvent {
                 label,
                 event: WindowEvent::Destroyed,
