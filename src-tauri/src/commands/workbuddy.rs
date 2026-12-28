@@ -43,13 +43,17 @@ async fn load_billing_account(account_id: String) -> Result<WorkbuddyAccount, St
 }
 
 #[tauri::command]
-pub fn delete_workbuddy_account(account_id: String) -> Result<(), String> {
-    workbuddy_account::remove_account(&account_id)
+pub async fn delete_workbuddy_account(account_id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || workbuddy_account::remove_account(&account_id))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub fn delete_workbuddy_accounts(account_ids: Vec<String>) -> Result<(), String> {
-    workbuddy_account::remove_accounts(&account_ids)
+pub async fn delete_workbuddy_accounts(account_ids: Vec<String>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || workbuddy_account::remove_accounts(&account_ids))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -134,8 +138,15 @@ pub async fn import_workbuddy_from_local(app: AppHandle) -> Result<Vec<Workbuddy
 }
 
 #[tauri::command]
-pub fn export_workbuddy_accounts(account_ids: Vec<String>) -> Result<String, String> {
-    workbuddy_account::export_accounts(&account_ids)
+pub async fn export_workbuddy_accounts(
+    account_ids: Vec<String>,
+    include_report: Option<bool>,
+) -> Result<crate::modules::account_export::Response, String> {
+    tokio::task::spawn_blocking(move || {
+        workbuddy_account::export_accounts(&account_ids)?.response(include_report.unwrap_or(false))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -580,6 +591,26 @@ async fn load_codebuddy_cn_probe_account(
     .await
     .map_err(|error| error.to_string())?
     .ok_or_else(|| "WORKBUDDY_ACCOUNT_NOT_FOUND".to_string())
+}
+
+#[tauri::command]
+pub async fn fetch_buddy_model_free_quota(
+    platform: String,
+    account_id: String,
+    model: String,
+) -> Result<Option<crate::modules::workbuddy_model_probe::ModelFreeQuota>, String> {
+    use crate::modules::workbuddy_model_probe::{fetch_model_free_quota, ProbeAccount};
+    match platform.as_str() {
+        "workbuddy" => {
+            let account = load_billing_account(account_id).await?;
+            fetch_model_free_quota(ProbeAccount::from_workbuddy(&account), &model).await
+        }
+        "codebuddy_cn" => {
+            let account = load_codebuddy_cn_probe_account(account_id).await?;
+            fetch_model_free_quota(ProbeAccount::from_codebuddy(&account), &model).await
+        }
+        _ => Err("WORKBUDDY_PROBE_INVALID_PLATFORM".into()),
+    }
 }
 
 #[tauri::command]

@@ -22,13 +22,15 @@ mod delay;
 mod native;
 #[path = "codex_proxy_engine_process.rs"]
 mod process;
+use super::codex_proxy_engine_errors::ProcessTrace;
 use super::codex_proxy_subscription_parser::native as native_profile;
 pub(crate) use delay::validate_delay_url;
 pub(crate) use native::{native_request, start_native_inspection};
 
 pub const ENGINE_VERSION: &str = "1.19.33";
 const START_TIMEOUT: Duration = Duration::from_secs(8);
-static CHILDREN: LazyLock<Mutex<HashMap<uuid::Uuid, Weak<Mutex<Child>>>>> =
+type ChildEntry = (Weak<Mutex<Child>>, Arc<ProcessTrace>);
+static CHILDREN: LazyLock<Mutex<HashMap<uuid::Uuid, ChildEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -89,6 +91,7 @@ pub struct NodeTunnel {
     _dependencies: Vec<NodeTunnel>,
     error: Arc<AtomicU8>,
     error_readers: Vec<tokio::task::JoinHandle<()>>,
+    trace: Arc<ProcessTrace>,
     child: Arc<Mutex<Child>>,
     _process_lifetime: process::ProcessLifetime,
     id: uuid::Uuid,
@@ -374,11 +377,11 @@ impl SelectionReader {
                 if value["type"] == "LoadBalance" {
                     return Ok(None);
                 }
-                if let Some(url) = value["testUrl"].as_str().filter(|url| !url.is_empty()) {
+                if let Some(url) = value["testUrl"].as_str().filter(|url| !url.trim().is_empty()) {
                     test_url = Some(url.to_owned());
                 }
                 let now = value["now"].as_str().ok_or("PROXY_STATUS_FAILED")?;
-                if now.is_empty() {
+                if now.is_empty() && !(self.native && members.iter().any(String::is_empty)) {
                     return Ok(None);
                 }
                 if !self.native && !members.iter().any(|member| member == now) {
@@ -452,10 +455,7 @@ impl NodeTunnel {
     }
 
     pub async fn stop(self) -> Result<(), String> {
-        super::logger::log_info(&format!(
-            "[ProxyEngine] stop_requested: tunnel_id={}, reason=explicit_stop",
-            self.id
-        ));
+        self.trace.stopping(&self.child, "explicit_stop");
         self.child
             .lock()
             .map_err(|_| "PROXY_ENGINE_STOP_FAILED")?
@@ -483,10 +483,7 @@ impl NodeTunnel {
 
 impl Drop for NodeTunnel {
     fn drop(&mut self) {
-        super::logger::log_info(&format!(
-            "[ProxyEngine] stop_requested: tunnel_id={}, reason=lease_drop",
-            self.id
-        ));
+        self.trace.stopping(&self.child, "lease_drop");
         for reader in self.error_readers.drain(..) {
             reader.abort();
         }
@@ -505,12 +502,10 @@ pub fn shutdown_all() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .iter()
-        .filter_map(|(id, child)| child.upgrade().map(|child| (*id, child)))
+        .filter_map(|(id, (child, trace))| child.upgrade().map(|child| (*id, child, trace.clone())))
         .collect::<Vec<_>>();
-    for (id, child) in children {
-        super::logger::log_info(&format!(
-            "[ProxyEngine] stop_requested: tunnel_id={id}, reason=host_shutdown"
-        ));
+    for (id, child, trace) in children {
+        trace.stopping(&child, "host_shutdown");
         request_child_stop(&child, id);
     }
 }
@@ -1042,7 +1037,9 @@ async fn start_inner(
     let entry = native
         .as_ref()
         .map(|(p, t, _)| {
-            if t["name"] == "GLOBAL" || (t["rules"] == true && p.config["mode"] == "global") {
+            if (t["name"] == "GLOBAL" && !t["provider"].is_string())
+                || (t["rules"] == true && p.config["mode"] == "global")
+            {
                 "GLOBAL".into()
             } else if t["rules"] == true {
                 String::new()
@@ -1108,6 +1105,13 @@ async fn start_inner(
             .collect();
         if let Some((profile, target, _)) = &native {
             groups.extend(profile.members.clone());
+            // A pinned provider leaf can have the same name as a selector
+            // (including GLOBAL). Its next hop is not that selector.
+            if target["provider"].is_string() {
+                if let Some(name) = target["name"].as_str() {
+                    groups.remove(name);
+                }
+            }
             if !entry.is_empty() && entry != "GLOBAL" {
                 groups.insert(
                     entry.clone(),
@@ -1154,6 +1158,7 @@ async fn start_inner(
     let error = Arc::new(AtomicU8::new(0));
     let mut error_readers = Vec::new();
     let id = uuid::Uuid::new_v4();
+    let trace = Arc::new(ProcessTrace::new(id));
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     super::logger::log_info(&format!(
@@ -1165,9 +1170,9 @@ async fn start_inner(
         error_readers.push(super::codex_proxy_engine_errors::read_with_providers(
             stdout,
             error.clone(),
-            id,
+            trace.clone(),
             "stdout",
-            Some(Arc::downgrade(&child)),
+            Arc::downgrade(&child),
             provider_progress.clone(),
         ));
     }
@@ -1175,9 +1180,9 @@ async fn start_inner(
         error_readers.push(super::codex_proxy_engine_errors::read_with_providers(
             stderr,
             error.clone(),
-            id,
+            trace.clone(),
             "stderr",
-            Some(Arc::downgrade(&child)),
+            Arc::downgrade(&child),
             provider_progress.clone(),
         ));
     }
@@ -1186,6 +1191,7 @@ async fn start_inner(
         _dependencies: Vec::new(),
         error,
         error_readers,
+        trace,
         child,
         _process_lifetime: process_lifetime,
         id,
@@ -1214,7 +1220,7 @@ async fn start_inner(
         if SHUTTING_DOWN.load(Ordering::SeqCst) {
             return Err("PROXY_ENGINE_STOPPED".into());
         }
-        children.insert(tunnel.id, Arc::downgrade(&tunnel.child));
+        children.insert(tunnel.id, (Arc::downgrade(&tunnel.child), tunnel.trace.clone()));
     }
     stdin
         .write_all(&config)
@@ -1269,8 +1275,13 @@ async fn start_inner(
             })
             .await;
             if matches!(authenticated, Ok(Ok(true))) && tunnel.is_running() {
-                if let Some((_, _, selections)) = &native {
-                    native_profile::wait_providers(&tunnel, &readiness_config, false).await?;
+                if let Some((_, target, selections)) = &native {
+                    let stage = if target["inventory"] == true {
+                        native_profile::ProviderStage::Import
+                    } else {
+                        native_profile::ProviderStage::Connection
+                    };
+                    native_profile::wait_providers(&tunnel, &readiness_config, stage).await?;
                     for (group, selected) in selections {
                         let path = format!("proxies/{}", urlencoding::encode(group));
                         // The socket can be ready before native providers. Wait

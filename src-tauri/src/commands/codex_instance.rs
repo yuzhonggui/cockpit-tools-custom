@@ -1389,7 +1389,12 @@ pub async fn codex_save_session_resume_settings(
     settings: modules::codex_session_resume::ResumeSettings,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        resolve_codex_instance_start_target(&instance_id)?;
+        let target = resolve_codex_instance_start_target(&instance_id)?;
+        if settings.resume_after_quota_reset
+            && (instance_id != DEFAULT_INSTANCE_ID || target.launch_mode != InstanceLaunchMode::App)
+        {
+            return Err("CODEX_SESSION_RESUME_QUOTA_REQUIRES_DEFAULT_DESKTOP".into());
+        }
         modules::codex_session_resume::save(&instance_id, &settings)
     }).await.map_err(|error| error.to_string())?
 }

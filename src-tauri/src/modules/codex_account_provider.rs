@@ -40,8 +40,6 @@ const COCKPIT_API_LOGIN_PLAN_TYPE: &str = "Cockpit Api";
 const COCKPIT_API_DEFAULT_ACCOUNT_NAME: &str = "Codex API";
 const API_KEY_EMAIL_PREFIX: &str = "api-key";
 const API_KEY_AUTH_MODE: &str = "apikey";
-/// OAuth 账号 auth.json 的 auth_mode 取值，与官方 codex `AuthMode::Chatgpt` 序列化结果一致。
-const CODEX_AUTH_MODE_CHATGPT: &str = "chatgpt";
 const CODEX_ACCOUNT_TOMBSTONES_DIR: &str = "codex_account_tombstones";
 const CODEX_CONFIG_FILE_NAME: &str = "config.toml";
 const CODEX_CONFIG_CLI_AUTH_CREDENTIALS_STORE_KEY: &str = "cli_auth_credentials_store";
@@ -2008,6 +2006,16 @@ pub(crate) fn deepseek_injection_model_payload(account: &CodexAccount) -> serde_
     })
 }
 
+pub(crate) fn provider_audio_input(account: &CodexAccount, upstream: &str) -> Option<bool> {
+    if !account.is_api_key_auth() || !account_wire_api_is_responses(account)
+        || is_grok_upstream_provider(account) || is_chatgpt_plan_account(account)
+        || is_deepseek_account(account) || crate::modules::codex_remote_service::is_known_account(account)
+    {
+        return None;
+    }
+    account.api_model_audio_support.get(&upstream.trim().to_lowercase()).copied()
+}
+
 /// CDP 注入用的模型清单（通用版）。
 ///
 /// 官方 DeepSeek 沿用官方模板；其它供应商按上游真实模型 ID 注入，逐模型识图取
@@ -2033,6 +2041,7 @@ pub(crate) fn provider_injection_model_payload(account: &CodexAccount) -> serde_
                 "id": model,
                 "name": model,
                 "vision": vision,
+                "audio": provider_audio_input(account, model),
             })
         })
         .collect::<Vec<_>>();
@@ -2284,6 +2293,10 @@ pub(crate) fn normalize_api_model_context_windows(
     next
 }
 
+fn normalize_responses_tools(value: Option<String>) -> Option<String> {
+    value.filter(|s| matches!(s.as_str(), "search" | "code_mode_only"))
+}
+
 fn apply_api_key_fields(
     account: &mut CodexAccount,
     api_key: &str,
@@ -2297,6 +2310,8 @@ fn apply_api_key_fields(
     api_vision_routing_model: Option<String>,
     api_model_context_windows: Option<HashMap<String, i64>>,
     api_auth_scheme: Option<String>,
+    api_responses_tools: Option<String>,
+    api_model_audio_support: Option<std::collections::HashMap<String, bool>>,
 ) {
     let is_cockpit_api = provider_config
         .provider_id
@@ -2310,6 +2325,15 @@ fn apply_api_key_fields(
         API_KEY_LOGIN_PLAN_TYPE
     };
 
+    let credential_changed = account.openai_api_key.as_deref() != Some(api_key)
+        || account.api_base_url != provider_config.base_url;
+    if api_model_audio_support.is_some() || credential_changed {
+        account.api_model_audio_support =
+            normalize_api_model_input_support(api_model_audio_support.unwrap_or_default());
+    }
+    if api_responses_tools.is_some() || credential_changed {
+        account.api_responses_tools = normalize_responses_tools(api_responses_tools);
+    }
     account.auth_mode = CodexAuthMode::Apikey;
     account.agent_identity = None;
     account.openai_api_key = Some(api_key.to_string());
@@ -2329,7 +2353,7 @@ fn apply_api_key_fields(
     account.api_supports_websockets = api_supports_websockets;
     let _ = normalize_api_key_websocket_capability(account);
     account.api_supports_vision = api_supports_vision;
-    account.api_model_vision_support = normalize_api_model_vision_support(api_model_vision_support);
+    account.api_model_vision_support = normalize_api_model_input_support(api_model_vision_support);
     account.api_vision_routing_model = normalize_optional_value(api_vision_routing_model);
     let _ = upgrade_opencode_go_model_catalog(account);
     account.email = build_api_key_email(api_key);
@@ -2351,7 +2375,7 @@ fn apply_api_key_fields(
     account.quota_error = None;
 }
 
-fn normalize_api_model_vision_support(
+fn normalize_api_model_input_support(
     values: std::collections::HashMap<String, bool>,
 ) -> std::collections::HashMap<String, bool> {
     values

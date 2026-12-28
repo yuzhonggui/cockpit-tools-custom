@@ -107,8 +107,10 @@ export interface CodexAccount {
   api_wire_api?: CodexProviderWireApi | null;
   api_auth_scheme?: "x-api-key" | "bearer" | null;
   api_supports_websockets?: boolean;
+  api_responses_tools?: "auto" | "search" | "code_mode_only";
   api_supports_vision?: boolean;
   api_model_vision_support?: Record<string, boolean>;
+  api_model_audio_support?: Record<string, boolean>;
   api_vision_routing_model?: string | null;
   api_instance_access_mode?: "gateway" | "direct" | "cdp" | string | null;
   api_startup_model?: string | null;

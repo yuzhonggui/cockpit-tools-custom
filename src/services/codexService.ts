@@ -1,3 +1,4 @@
+import { accountExporter } from './accountExport';
 import { invoke } from '@tauri-apps/api/core';
 import { discoverCodexRemoteServices } from './codexRemoteServiceDiscovery';
 import { codexPathRecoveryKey, withCodexPathRecovery } from '../stores/useCodexPathRecoveryStore';
@@ -470,9 +471,7 @@ export async function importCodexFromJson(jsonContent: string): Promise<CodexAcc
 }
 
 /** 导出 Codex 账号 */
-export async function exportCodexAccounts(accountIds: string[]): Promise<string> {
-  return await invoke('export_codex_accounts', { accountIds });
-}
+export const exportCodexAccounts = accountExporter('export_codex_accounts');
 
 export interface CodexFileImportResult {
   imported: CodexAccount[];
@@ -709,6 +708,8 @@ export async function addCodexAccountWithApiKey(
   apiSyncModelCatalogToCodex?: boolean,
   apiModelContextWindows?: Record<string, number>,
   apiAuthScheme?: "x-api-key" | "bearer",
+  apiResponsesTools?: CodexAccount["api_responses_tools"],
+  apiModelAudioSupport?: Record<string, boolean>,
 ): Promise<CodexAccount> {
   return await invoke('add_codex_account_with_api_key', {
     apiKey,
@@ -720,6 +721,8 @@ export async function addCodexAccountWithApiKey(
     apiSyncModelCatalogToCodex: apiSyncModelCatalogToCodex ?? null,
     apiWireApi: apiWireApi ?? null,
     apiAuthScheme: apiAuthScheme ?? null,
+    apiResponsesTools: apiResponsesTools ?? null,
+    apiModelAudioSupport: apiModelAudioSupport ?? null,
     apiSupportsWebsockets: apiSupportsWebsockets ?? false,
     apiSupportsVision: apiSupportsVision ?? false,
     apiModelVisionSupport: apiModelVisionSupport ?? {},
@@ -783,6 +786,8 @@ export async function updateCodexApiKeyCredentials(
   accountName?: string,
   apiModelContextWindows?: Record<string, number>,
   apiAuthScheme?: "x-api-key" | "bearer",
+  apiResponsesTools?: CodexAccount["api_responses_tools"],
+  apiModelAudioSupport?: Record<string, boolean>,
 ): Promise<CodexAccount> {
   return await invoke('update_codex_api_key_credentials', {
     accountId,
@@ -795,6 +800,8 @@ export async function updateCodexApiKeyCredentials(
     apiSyncModelCatalogToCodex: apiSyncModelCatalogToCodex ?? null,
     apiWireApi: apiWireApi ?? null,
     apiAuthScheme: apiAuthScheme ?? null,
+    apiResponsesTools: apiResponsesTools ?? null,
+    apiModelAudioSupport: apiModelAudioSupport ?? null,
     apiSupportsWebsockets: apiSupportsWebsockets ?? false,
     apiSupportsVision: apiSupportsVision ?? false,
     apiModelVisionSupport: apiModelVisionSupport ?? {},
@@ -814,9 +821,11 @@ export async function syncCodexApiKeyProviderAccounts(input: {
   apiModelContextWindows?: Record<string, number>;
   apiWireApi: CodexProviderWireApi;
   apiAuthScheme?: "x-api-key" | "bearer";
+  apiResponsesTools?: CodexAccount["api_responses_tools"];
   apiSupportsWebsockets: boolean;
   apiSupportsVision: boolean;
   apiModelVisionSupport: Record<string, boolean>;
+  apiModelAudioSupport?: Record<string, boolean>;
   apiVisionRoutingModel?: string;
 }): Promise<number> {
   return await invoke('sync_codex_api_key_provider_accounts', {
@@ -829,9 +838,11 @@ export async function syncCodexApiKeyProviderAccounts(input: {
     apiModelContextWindows: input.apiModelContextWindows ?? null,
     apiWireApi: input.apiWireApi,
     apiAuthScheme: input.apiAuthScheme ?? null,
+    apiResponsesTools: input.apiResponsesTools ?? null,
     apiSupportsWebsockets: input.apiSupportsWebsockets,
     apiSupportsVision: input.apiSupportsVision,
     apiModelVisionSupport: input.apiModelVisionSupport,
+    apiModelAudioSupport: input.apiModelAudioSupport ?? null,
     apiVisionRoutingModel: input.apiVisionRoutingModel ?? null,
   });
 }

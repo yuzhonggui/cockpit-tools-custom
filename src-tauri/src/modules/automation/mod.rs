@@ -496,8 +496,14 @@ async fn execute(command: Operation) -> Result<Value, Failure> {
         } => switch_target(platform, account_id, true).await,
         Operation::CodexDefaultStatus => {
             let profile = codex_default_profile().await?;
+            let key = blocking(|| {
+                Ok(super::codex_client_policy::profile_key(
+                    &super::codex_account::get_codex_home(),
+                ))
+            })
+            .await?;
             Ok(
-                json!({"instanceId": profile.id, "boundAccountId": profile.bind_account_id,
+                json!({"profileKey": key, "instanceId": profile.id, "boundAccountId": profile.bind_account_id,
                 "running": profile.running, "launchMode": profile.launch_mode}),
             )
         }

@@ -1806,20 +1806,20 @@ fn managed_proxy_env_pairs_for_platform(
     if route.is_some() && url.trim().is_empty() {
         crate::modules::logger::log_warn("[Proxy] 全局代理已启用，但代理地址为空，跳过注入");
     }
-    let inherited = [
+    let proxy_keys = [
         "http_proxy",
         "https_proxy",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "all_proxy",
         "ALL_PROXY",
-    ]
-    .map(|key| std::env::var(key).unwrap_or_default());
+    ];
+    let inherited = proxy_keys.map(|key| std::env::var(key).unwrap_or_default());
     let use_inherited_bypass =
         platform.is_none_or(|id| config.platform_proxy_override(id).is_none());
     let inherited_lower = use_inherited_bypass.then(|| std::env::var("no_proxy").unwrap_or_default());
     let inherited_upper = use_inherited_bypass.then(|| std::env::var("NO_PROXY").unwrap_or_default());
-    build_managed_proxy_env_pairs(
+    let pairs = build_managed_proxy_env_pairs(
         route.is_some(),
         url,
         no_proxy,
@@ -1827,7 +1827,24 @@ fn managed_proxy_env_pairs_for_platform(
         inherited_lower.as_deref().unwrap_or_default(),
         inherited_upper.as_deref().unwrap_or_default(),
         bypass_loopback,
-    )
+    );
+    if platform == Some("workbuddy_ai") {
+        return workbuddy_ai_proxy_env_pairs(pairs, proxy_keys.into_iter().zip(inherited));
+    }
+    pairs
+}
+
+// macOS open needs explicit environment entries. Keep inherited HTTP, HTTPS
+// and ALL_PROXY separate. Only client_entry_url knows that an account entry
+// supports HTTP CONNECT on the same port as SOCKS.
+fn workbuddy_ai_proxy_env_pairs(
+    mut pairs: Vec<(&'static str, String)>,
+    inherited: impl IntoIterator<Item = (&'static str, String)>,
+) -> Vec<(&'static str, String)> {
+    if pairs.iter().all(|(key, _)| key.eq_ignore_ascii_case("no_proxy")) {
+        pairs.extend(inherited.into_iter().filter(|(_, url)| !url.trim().is_empty()));
+    }
+    pairs
 }
 
 fn build_managed_proxy_env_pairs(
@@ -2428,5 +2445,44 @@ mod antigravity_proxy_launch_tests {
             "--",
             "/tmp/project",
         ]);
+    }
+}
+
+#[cfg(test)]
+mod workbuddy_ai_proxy_env_tests {
+    use super::*;
+
+    #[test]
+    fn inherited_routes_retain_their_keys_protocols_and_bypass_list() {
+        let bypass = ("NO_PROXY", "localhost,internal.example".to_string());
+        let inherited = [
+            ("http_proxy", "http://127.0.0.1:8080".to_string()),
+            ("HTTPS_PROXY", "https://proxy.example.com:8443".to_string()),
+            ("ALL_PROXY", "socks5h://127.0.0.1:40004".to_string()),
+            ("all_proxy", " ".to_string()),
+        ];
+        let pairs = workbuddy_ai_proxy_env_pairs(vec![bypass.clone()], inherited.clone());
+        assert_eq!(pairs[0], bypass);
+        assert_eq!(pairs[1..], inherited[..3]);
+        assert!(workbuddy_ai_proxy_env_pairs(Vec::new(), []).is_empty());
+    }
+
+    #[test]
+    fn configured_routes_override_inherited_routes_without_changing_the_protocol() {
+        for url in [
+            "socks5h://127.0.0.1:7890",
+            "socks5h://user:pass@127.0.0.1:1080",
+            "http://127.0.0.1:51588",
+        ] {
+            let configured = build_managed_proxy_env_pairs(
+                true, url, "internal.example", &[], "", "", false,
+            );
+            let pairs = workbuddy_ai_proxy_env_pairs(
+                configured.clone(),
+                [("HTTP_PROXY", "http://other.example:8080".to_string())],
+            );
+            assert_eq!(pairs, configured);
+            assert!(pairs.contains(&("https_proxy", url.to_string())));
+        }
     }
 }

@@ -350,7 +350,7 @@ impl From<AccountGroupCommand> for Operation {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct ServerStatus {
     ws_port: u16,
     #[serde(default)]
@@ -409,6 +409,47 @@ fn parse_platform(value: &str) -> Result<AccountPlatform, RequestError> {
                 ),
             )
         })
+}
+
+/// Special providers need the desktop's existing per-instance projection.
+/// Verify the target first, including when the shell inherited a CODEX_HOME.
+pub(super) async fn switch_provider(account_id: &str) -> anyhow::Result<()> {
+    use cockpit_core::modules::codex_account;
+    let server = server_status().await.map_err(|error| {
+        anyhow!(
+            "{} ({error})",
+            message("codex.standaloneSwitchRequiresDesktop")
+        )
+    })?;
+    let profile = match request(server.clone(), Operation::CodexDefaultStatus).await {
+        Ok(Outcome::Ok { data }) => data,
+        Ok(Outcome::Error { message, .. }) => return Err(anyhow!(message)),
+        Err(error) => {
+            return Err(anyhow!(
+                "{} ({error})",
+                message("codex.standaloneSwitchRequiresDesktop")
+            ))
+        }
+    };
+    let Some(key) = profile["profileKey"].as_str() else {
+        return Err(anyhow!(message("common.automation.hostFeatureUnavailable")));
+    };
+    if key != codex_account::profile_key(&codex_account::get_codex_home()) {
+        return Err(anyhow!(message("codex.standaloneProfileMismatch")));
+    }
+    match request(
+        server,
+        Operation::Switch {
+            platform: AccountPlatform::Codex,
+            account_id: account_id.into(),
+        },
+    )
+    .await?
+    {
+        Outcome::Ok { data } if data["accountId"].as_str() == Some(account_id) => Ok(()),
+        Outcome::Ok { .. } => Err(anyhow!(message("codex.standaloneProfileMismatch"))),
+        Outcome::Error { message, .. } => Err(anyhow!(message)),
+    }
 }
 
 pub async fn run_account(command: AccountCommand, json: bool) -> anyhow::Result<()> {
@@ -565,8 +606,12 @@ pub(super) async fn run_operation(command: Operation, json: bool) -> anyhow::Res
 }
 
 pub(super) async fn call(command: Operation) -> Result<Outcome, RequestError> {
+    request(server_status().await?, command).await
+}
+
+async fn server_status() -> Result<ServerStatus, RequestError> {
     let host_unavailable = |error: anyhow::Error| RequestError::new("host_unavailable", error);
-    let server = tokio::task::spawn_blocking(|| {
+    tokio::task::spawn_blocking(|| {
         let status_path = config::get_server_status_path().map_err(anyhow::Error::msg)?;
         let status = std::fs::read(status_path)
             .with_context(|| message("common.automation.hostUnavailable"))?;
@@ -575,8 +620,7 @@ pub(super) async fn call(command: Operation) -> Result<Outcome, RequestError> {
     })
     .await
     .map_err(|error| host_unavailable(error.into()))?
-    .map_err(host_unavailable)?;
-    request(server, command).await
+    .map_err(host_unavailable)
 }
 
 async fn request(server: ServerStatus, command: Operation) -> Result<Outcome, RequestError> {

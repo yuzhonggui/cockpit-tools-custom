@@ -6,7 +6,6 @@ fn new_local_access_collection() -> Result<CodexLocalAccessCollection, String> {
         antigravity_account_models: HashMap::new(),
         workbuddy_account_models: HashMap::new(),
 
-
         enabled: false,
         port: allocate_initial_local_port(CODEX_LOCAL_ACCESS_LOCALHOST_BIND_HOST)?,
         api_key: generate_local_api_key(),
@@ -468,7 +467,6 @@ pub async fn update_local_access_account_speed(
         let mut runtime = gateway_runtime().lock().await;
         if let Some(collection) = &mut runtime.collection {
             collection.account_speeds = published.account_speeds;
-            prune_account_speeds(collection);
             collection.updated_at = collection.updated_at.max(published.updated_at);
         }
     }
@@ -486,19 +484,20 @@ pub async fn update_local_access_account_concurrency_limit(
     ensure_runtime_loaded_without_start().await?;
     let _update = image_configuration_update_lock().lock().await;
     {
-        let mut runtime = gateway_runtime().lock().await;
+        let runtime = gateway_runtime().lock().await;
         let collection = runtime.collection.as_ref().ok_or("本地接入集合尚未创建")?;
         if !collection.account_ids.contains(&account_id) {
             return Err("CODEX_LOCAL_ACCESS_CONCURRENCY_LIMIT_ACCOUNT_UNAVAILABLE".into());
         }
-        let published = persist_account_concurrency_limit(
-            &local_access_file_path()?,
-            &account_id,
-            max_concurrency,
-        )?;
+    }
+    let published = tokio::task::spawn_blocking(move || {
+        persist_account_concurrency_limit(&local_access_file_path()?, &account_id, max_concurrency)
+    }).await.map_err(|error| error.to_string())??;
+    {
+        let mut runtime = gateway_runtime().lock().await;
         if let Some(collection) = &mut runtime.collection {
             collection.account_concurrency_limits = published.account_concurrency_limits;
-            prune_account_concurrency_limits(collection);
+            normalize_account_concurrency_limits(collection);
             collection.updated_at = collection.updated_at.max(published.updated_at);
         }
     }
@@ -807,8 +806,6 @@ pub async fn update_local_access_upstream_proxy_config(
     ensure_gateway_matches_runtime().await?;
     snapshot_state().await
 }
-
-
 
 pub async fn update_local_access_debug_logs(
     debug_logs: bool,
@@ -2063,6 +2060,7 @@ pub async fn restore_local_access_gateway() {
         runtime.last_error = Some(err.clone());
         logger::log_codex_api_warn(&format!("[CodexLocalAccess] 初始化失败: {}", err));
     } else {
+        wsl::resume_pending();
         schedule_monthly_token_alert_check();
         crate::modules::t3code_provider_bindings::schedule_codex_proxy_sync();
     }

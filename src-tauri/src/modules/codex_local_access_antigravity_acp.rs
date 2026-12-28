@@ -86,6 +86,7 @@ async fn select_antigravity_source(
             transport_identity: None,
             official_authorization_revision: None,
             official_registration_id: None,
+            client_tool_search: None,
             official_fallback_registration_id: None,
             official_fallback_authorization_revision: None,
             authorization_scope_fingerprint: None,
@@ -205,6 +206,10 @@ fn acp_pool_models<'a>(
     )
     .into_iter()
     .filter(|member| collection.account_ids.contains(member))
+    .filter(|member| {
+        !key.is_some_and(|key| is_antigravity_api_key_id(&key.id))
+            || member.starts_with(ANTIGRAVITY_ACP_SOURCE_PREFIX)
+    })
     .filter_map(|member| {
         if member.starts_with(WORKBUDDY_ACP_SOURCE_PREFIX) {
             collection.workbuddy_account_models.get_key_value(&member)
@@ -269,7 +274,8 @@ async fn native_acp_pool_selection(
     if !is_acp_pool_model(public_model, key) {
         return None;
     }
-    let workbuddy = public_model.starts_with(WORKBUDDY_ACP_PREFIX) || public_model.contains("/workbuddy/");
+    let workbuddy = !key.is_some_and(|key| is_antigravity_api_key_id(&key.id))
+        && (public_model.starts_with(WORKBUDDY_ACP_PREFIX) || public_model.contains("/workbuddy/"));
     let limit = key.and_then(|key| key.max_reasoning_effort.as_ref());
     let allowed_effort = |effort: &str| {
         limit.is_none_or(|limit| {

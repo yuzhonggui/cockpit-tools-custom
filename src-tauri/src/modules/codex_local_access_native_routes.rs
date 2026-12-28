@@ -121,6 +121,9 @@ fn native_model_route_plan(
     key: Option<&CodexLocalAccessApiKey>,
     model: &str,
 ) -> Result<NativeModelRoutePlan, native_contract::ServiceError> {
+    if key.is_some_and(|key| is_antigravity_api_key_id(&key.id)) {
+        return Err(native_error(403, "model_not_allowed", "This API key only supports Antigravity ACP routes"));
+    }
     if key.is_some_and(|key| key.workbuddy_delegate.is_some()) {
         // A dedicated native actor owns its live ACP session. No generic
         // route, auxiliary endpoint, WebSocket or rebuild may reinterpret it
@@ -887,7 +890,7 @@ fn native_catalog(
                         if let Some(value) = template.get(*field) { model[*field] = value.clone(); }
                     }
                 }
-                native_apply_catalog_account_metadata(model, account, &plan.model, upstream);
+                native_apply_catalog_account_metadata(model, collection, account, &plan.model, upstream);
                 native_restore_pool_inputs(model, collection, key, plan, accounts, &remote_templates);
             }
         }
@@ -1124,7 +1127,7 @@ async fn native_select_route_once<'a>(
     mut request: native_contract::RouteRequest,
     rebuild_available: bool,
 ) -> Result<(native_contract::Route, native_contract::RouteCommit<'a>), native_contract::ServiceError> {
-    let mut collection = host.collection().await?;
+    let mut collection = host.routing_collection().await?;
     if caller.id == NATIVE_INTERNAL_CALLER {
         collection.account_quota_floors.clear();
         collection.account_speeds.clear();
@@ -2549,6 +2552,7 @@ async fn native_route_for_prepared_account(
         crate::modules::grok_client_version::refresh_in_background(client.clone());
     }
     Ok(native_contract::Route {
+        client_tool_search: responses_tool_declaration(collection, &account, &upstream_model).0,
         official_fallback_registration_id: None,
         official_fallback_authorization_revision: None,
         authorization_scope_fingerprint: None,

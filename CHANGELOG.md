@@ -10,6 +10,170 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-27
+
+### Added
+
+- Choose Classic or Modern in a one-time dialog after upgrading. Classic brings back the dashboard, the original sidebar and individual buttons on account cards. Upgrades from versions before 1.7 default to Classic. Existing 1.7.0 users and new installations start in Modern. Both layouts share accounts, settings and Antigravity session usage. Switch anytime in Settings → Appearance → Interface layout. The app remembers your choice.
+- Pin, hide or reorder shortcuts in More. Each platform and view remembers its own layout. Customize launch previews, account cards and lists, model providers, API Service, instances, sessions, wake-up tasks, proxy resources and custom skins. Turn off automatic filling to show only primary actions and pinned shortcuts.
+
+### Changed
+
+- Modern light mode uses softer colors in the sidebar, on cards and on progress bars. Codex cards emphasize remaining quota and use lighter text for reset times and secondary actions.
+- API Service is back as the first card in the Codex account grid. In Modern, add accounts and view pool members directly on the card. Open Manage from More. You can also clear filters directly when a search has no matches.
+- Eligible Codex API key accounts now have a Switch provider shortcut in launch previews, account cards and lists. Shortcuts that do not fit move into More and return in the same order when space becomes available.
+
+### Fixed
+
+- Fixed missed Codex wake-ups when the five-hour quota resets early. Regular and staggered tasks honor the configured delay and run once per reset. Only the first account starts a staggered round.
+
+## [1.7.0] - 2026-12-27
+
+### Added
+
+- The Workspace shows the current account, available alternatives and upcoming quota resets for each platform. In Accounts, search and filter across platforms and compare two accounts’ quotas and reset times side by side.
+- Press ⌘K or Ctrl+K to open Quick jump and go straight to a platform, tool or setting. Frequent and recent destinations appear first. Navigation history stays on this device and excludes search terms, accounts and keys.
+- Codex wakeup tasks can send custom prompts to one or more existing sessions on a schedule or at a known quota reset. Keep the default desktop instance running and signed in to the selected account. Busy sessions and those awaiting approval are skipped. [#3995](https://github.com/jlcodes99/cockpit-tools/issues/3995)
+- Test relay models individually or in batches from the Codex account overview. Each account shows the last model tested, the result, response time and timestamp. Tests send real requests and may use quota. [#4044](https://github.com/jlcodes99/cockpit-tools/issues/4044)
+- Schedule reasoning checks per Codex account and review results locally. Two consecutive incorrect graded answers trigger an alert with the estimated time window of a possible decline. A second alert marks recovery. Checks use quota. [#4038](https://github.com/jlcodes99/cockpit-tools/issues/4038)
+- Third-party Responses providers can declare audio input support per model and API key, independently of image input. The setting applies to Codex Desktop, instance gateways and the API Service model catalog. [#4056](https://github.com/jlcodes99/cockpit-tools/issues/4056)
+- In the shared Codex API pool, set separate defaults for composer predictions on ChatGPT subscriptions and API channels, with overrides per provider or account. Turning off the main switch disables predictions on all channels. [#4022](https://github.com/jlcodes99/cockpit-tools/issues/4022)
+- Sort Antigravity accounts by weekly quota reset time. For accounts with multiple weekly limits, the earliest reset determines the order. [#4024](https://github.com/jlcodes99/cockpit-tools/issues/4024)
+- WorkBuddy AI now has its own automatic quota refresh settings, refresh intervals for the current account and individual accounts, and alerts based on the percentage of credits remaining.
+- Filter the skill library by installation status, show installed skills first or sort by the number of platforms with the skill installed. Multiple instances of a platform count once. [#4034](https://github.com/jlcodes99/cockpit-tools/issues/4034) [#4050](https://github.com/jlcodes99/cockpit-tools/pull/4050)
+
+### Changed
+
+- The Workspace replaces the dashboard. The sidebar follows your theme and background, with pinned platforms first. Use More Platforms in narrow windows. Replay the introductory tour in Settings.
+- Upgrades carry over the sidebar’s collapsed state, the Codex tab layout and account view preferences. The sidebar and About now use the desktop app icon.
+- All platforms now use one account layout. The classic account layout switch has been removed. Names, plans, tags and actions appear in consistent positions. Bulk selection distinguishes the current page from all matching accounts.
+- When an update is available, the sidebar shows a dot and the new version number. The dot remains visible when the sidebar is collapsed. The same spot shows download progress and then a restart prompt.
+- Settings groups related options and uses the selected theme and built-in background throughout the page and previews. The Data tab includes the backup folder and storage usage by category. In About, browse release notes by version and expand the CLI, AI client, MCP and skill sections as needed.
+- Switch between frequently used platforms in Settings or search More Platforms. Search the selected platform’s options in both Settings and Quick settings, then use Enter and Shift+Enter to move between matches.
+- Jump between sections in Codex and Antigravity quick settings and wakeup tasks. In narrow windows, the Codex model list puts reasoning levels and context below the model name and ID. Use the keyboard to sort accounts, switch environments and select routing models.
+- Move, resize or minimize the live log viewer while working on other pages. Scrolling up holds your reading position. Select Jump to latest to follow new entries again.
+- Add an MCP server or skill directly from an empty list. Clear an instance search in one click when it returns no matches.
+- Enter a 2FA secret, scan a QR code and get a code in one place. Click a code beside a saved or recent account to copy it. Migration QR exports show the number of accounts selected.
+- Pin and reorder Relay alongside other platforms. Unpinning it preserves the platform order. The Workspace shows the balance, usage and today’s requests. If a balance check times out, the last known balance remains visible and you can retry separately.
+- On Codex cards, add or remove an account from the API pool, set a proxy, edit notes and manage reset credits. Click usage for request counts, tokens and estimated costs. Five-hour and weekly reset times show local time to the second. Available credits appear below all quota bars.
+- The Codex launch preview groups the account, quota and token expiry together. Launch actions stay at the bottom, with tags and export under More actions.
+- The Codex overview puts API Service in a single row. Add accounts, start the service or switch to it directly. Select a count to inspect the pool or expand the row for connection details, quotas and proxies. Choose Manage from the three-dot menu to open the service page. The Workspace marks API Service as current when the default instance uses it.
+- For a single Codex model provider, connection details and usage appear side by side. Multiple providers use aligned columns. Search presets and expand the model catalog or advanced settings as needed. The optional website field is gone, but saved website addresses are preserved.
+- Codex external imports can continue in the background. Separate results for account saves, group refreshes and API Service sync show which accounts were saved when an import only partly succeeds.
+- Codex imports save API keys to the corresponding model provider regardless of pool membership. Supported providers refresh balances in the background. Switch keys to view usage for each one.
+- Codex model imports separate preview from confirmation. Going back preserves the JSON and conflict options. Session exports show the source and file size, and imports show project path mappings.
+- API pool cards show request counts, tokens and estimated cost side by side, with separate sections for details and member settings. Sort usage by account, model or client key and expand each row to inspect request outcomes.
+- API Service groups image generation models, the main model and source accounts together. Search pricing by model name, edit long-context, Fast and Ultrafast rates, and jump to invalid fields on save.
+- Codex diagnostics show whether the desktop login matches the account after a switch and why accounts were excluded from automatic switching based on scope, quota or thresholds. [#4028](https://github.com/jlcodes99/cockpit-tools/issues/4028) [#4037](https://github.com/jlcodes99/cockpit-tools/issues/4037)
+- API Service logs distinguish WebSocket preloading from signs of output and identify the phase of an audio request failure. The new fields exclude message and audio content. [#4040](https://github.com/jlcodes99/cockpit-tools/issues/4040) [#4041](https://github.com/jlcodes99/cockpit-tools/issues/4041)
+- For local context compaction, the Codex API can reuse tool definitions from the same account, model and thread with tool calls disabled. This can reduce prompt cache misses, depending on the upstream provider. [#4018](https://github.com/jlcodes99/cockpit-tools/issues/4018) [#4029](https://github.com/jlcodes99/cockpit-tools/pull/4029)
+- Antigravity quota forecasts move from the dashboard to a dedicated tab. Select a day in the next 14 days to see demand, projected shortfalls and each account’s share. Known resets remain visible with limited history. Session Usage shows trends by token type and uses consistent model colors in charts, legends and tables.
+- Proxy Management accepts Clash Verge one-click subscription links, local configuration files and subscriptions up to 4 MiB. Click anywhere on Advanced settings to configure a download proxy and User-Agent. Imports handle large groups, relative provider paths and more AnyTLS, Hysteria2 and VLESS links.
+- SSH server management separates the host list from the editor. Save in smaller windows, review the target and impact before deletion, and retry failed connection checks.
+
+### Fixed
+
+- Adding a provider to Codex from Relay opens the prefilled dialog on any tab. Cancel returns to that tab. Search saved providers and presets together. Refreshing the list preserves the entered key, and an earlier submission no longer closes a newly opened dialog.
+- Client configuration previews mask keys by default while copying still includes the full configuration. Failed copies of keys, sign-in links or service addresses show an error in the current window. External import logs omit full links and imported content.
+- When several Codex workspaces share an email address, choosing the wrong workspace during reauthorization prompts you to select again and preserves the original accounts and bindings. [#4045](https://github.com/jlcodes99/cockpit-tools/issues/4045)
+- Codex defers automatic account switches that require a desktop restart while any window has unsent text, attachments or an active input method composition. [#4036](https://github.com/jlcodes99/cockpit-tools/issues/4036)
+- With automatic switching enabled, the default Codex desktop instance can resume a task that stopped just before the switch because its quota ran out. Completed, canceled and approval-pending tasks are skipped. Each turn resumes at most once. [#4054](https://github.com/jlcodes99/cockpit-tools/issues/4054)
+- The first message in a new Codex conversation in a Git project now waits for the preselected account. Composer predictions and derived requests can follow the account explicitly selected in the source thread. A child thread’s own selection takes priority. [#4020](https://github.com/jlcodes99/cockpit-tools/issues/4020) [#4021](https://github.com/jlcodes99/cockpit-tools/issues/4021) [#4033](https://github.com/jlcodes99/cockpit-tools/pull/4033)
+- The Codex desktop quota indicator distinguishes the selected account from the pool total. When that account runs out of quota, choose another account or restore automatic selection from the details view. [#4057](https://github.com/jlcodes99/cockpit-tools/issues/4057)
+- Removing and re-adding a Codex API pool member preserves its speed and concurrency limit. Resetting an override or permanently deleting the account clears the corresponding setting. [#4043](https://github.com/jlcodes99/cockpit-tools/issues/4043)
+- Antigravity and WorkBuddy now accept multi-turn Chat and Messages requests through the local API, including histories with cross-thread delegation from the Codex terminal. Clients can supply an output token limit, but neither native CLI enforces it. [#4012](https://github.com/jlcodes99/cockpit-tools/issues/4012) [#4013](https://github.com/jlcodes99/cockpit-tools/pull/4013) [#3990](https://github.com/jlcodes99/cockpit-tools/pull/3990)
+- Fixed ACP code reviews and follow-up tasks failing when Codex treated plain-text subagent instructions as encrypted. Antigravity can reuse its process when follow-up messages omit previously sent tool declarations. Its normal idle timeout increases from 15 to 60 minutes.
+- After an explicit interrupt, WebSocket heartbeats alone can no longer keep a Codex API turn open past the configured idle timeout. [#4039](https://github.com/jlcodes99/cockpit-tools/issues/4039)
+- Codex SSH tunnels try the last verified port when reconnecting. Manually synced hosts can reconnect during the same app session. If a busy remote service needs a new port, the old forward stays available until the remote service refreshes successfully. [#4015](https://github.com/jlcodes99/cockpit-tools/issues/4015) [#4058](https://github.com/jlcodes99/cockpit-tools/pull/4058)
+- In SSH environments, the Codex overview hides local API Service start and stop controls. Antigravity tabs and Quick jump omit features unavailable on the remote host.
+- Antigravity imports from extensions, WebSocket and remote hosts respect the credential’s authorization type. For unmarked tokens, a sign-in prompt from unified authorization triggers a legacy sign-in attempt and an account check. Quota checks also identify the account when agy splits its logs across files. [#4002](https://github.com/jlcodes99/cockpit-tools/pull/4002) [#4025](https://github.com/jlcodes99/cockpit-tools/issues/4025) [#4016](https://github.com/jlcodes99/cockpit-tools/pull/4016)
+- Fixed WorkBuddy AI opening the previous account after a login directory migration. Local imports, current account detection and session transfers now use the migrated login. [#4053](https://github.com/jlcodes99/cockpit-tools/issues/4053)
+- WorkBuddy and CodeBuddy CN model checks recognize rate limits and the free Hunyuan Flash route. When available, results include free quota and reset time. [#4032](https://github.com/jlcodes99/cockpit-tools/pull/4032)
+- When refreshing the current account’s quota, CodeBuddy CN can use newer desktop credentials for the same user and tenant, reducing unnecessary sign-ins. [#4035](https://github.com/jlcodes99/cockpit-tools/issues/4035)
+- Open Trae CN and TraeWork CN check-in dialogs update their status and credits after background check-in. Older queries can no longer overwrite a confirmed result. [#4030](https://github.com/jlcodes99/cockpit-tools/issues/4030)
+- Proxy groups with a blank test URL use the default address. A single latency timeout is reported for that test without marking the proxy engine unavailable. [#4008](https://github.com/jlcodes99/cockpit-tools/issues/4008) [#4010](https://github.com/jlcodes99/cockpit-tools/pull/4010)
+- Account and instance lists keep existing entries and offer a retry on read errors. Late responses no longer overwrite newer bindings, bring back deleted accounts or select stale targets for bulk launches and local imports.
+- Quota and credit values stay readable in narrow lists. Qoder and Windsurf distinguish missing values from zero. Kiro reports successful and failed refreshes separately. The Workspace explains why an account switch or refresh failed.
+- Session sync works on the first visit to session management. If an instance history sync, import or export fails, review the error and retry in the same dialog.
+- Using Quick jump in Client Keys now keeps the selected key in view when the menu closes.
+- Sorting and filter preferences now load correctly from files with a UTF-8 byte order mark. [#4047](https://github.com/jlcodes99/cockpit-tools/issues/4047)
+- Network settings distinguish the active port from unsaved edits. Fixed false port conflicts and unresolved placeholders in errors. Retry failed configuration reads on the same page.
+- Pressing Enter on Cancel in a deletion dialog no longer deletes the item. Escape closes only the active dialog layer, and hidden update notices no longer intercept shortcuts. Canceling a tag edit keeps the original tag. A failed save preserves the draft.
+- Tabs, color pickers and floating card controls stay accessible in small windows. Floating cards resize to fit their content and allow you to retry a failed close. Grok CLI and Orca path fields and buttons adapt to the available width.
+- Notifications open without waiting for read status to save. Previously loaded notices and WebDAV backups from the same destination remain visible offline. The recycle bin reports read failures instead of showing an empty list.
+- Fixed false startup timeouts when the macOS window had already loaded in the background or while the screen was locked.
+- The post-update notice uses the saved interface language even when system settings load slowly. [#3964](https://github.com/jlcodes99/cockpit-tools/issues/3964)
+
+## [1.6.9] - 2026-12-25
+
+### Added
+
+- A selected session in the default Codex desktop instance can resume when the original account’s quota returns. This is off by default and only resumes an observed turn interrupted by quota exhaustion when the account and workspace still match. The settings scroll inside the dialog, keeping Save and Cancel in reach. [#3989](https://github.com/jlcodes99/cockpit-tools/pull/3989)
+- Create, copy or revoke a dedicated key from the Antigravity overview. The key uses the existing local native gateway and only grants access to Antigravity ACP models in its pool. [#3987](https://github.com/jlcodes99/cockpit-tools/pull/3987)
+- Responses providers can declare support for tool search or code mode when the upstream catalog omits those details. Automatic detection remains the default, with per-model settings in the API pool. [#4007](https://github.com/jlcodes99/cockpit-tools/issues/4007)
+- Before signing in to Claude Desktop or Claude Code, you can check the outgoing IP, region and time of a test request. Sign-in remains available if the check fails. [#3978](https://github.com/jlcodes99/cockpit-tools/issues/3978)
+- Set a local nickname in Codex account notes. Cards, lists and compact views show the nickname alongside the email address, and search matches both. [#3968](https://github.com/jlcodes99/cockpit-tools/issues/3968)
+- Click an account in Codex Pelican results to open its details and add it to or remove it from the API service. A single result uses the full card for the reply and score. Multiple results line up side by side as space allows. [#3946](https://github.com/jlcodes99/cockpit-tools/issues/3946)
+- When the default Windows Codex instance uses the local API service, existing WSL sync settings also apply to its sign-in and connection files. Turning off the service restores settings still managed by Cockpit. [#3741](https://github.com/jlcodes99/cockpit-tools/issues/3741)
+- Paste Antigravity refresh tokens or import text and JSON files as before. Cockpit automatically detects legacy and unified authorization for each account. [#3966](https://github.com/jlcodes99/cockpit-tools/issues/3966)
+- Codex auto-switch rules can prioritize accounts with or without an available reset credit. Sorting excludes used credits and those known to have expired, without changing account eligibility. [#3980](https://github.com/jlcodes99/cockpit-tools/pull/3980)
+- Sort WorkBuddy accounts by total or per-category credit balance, name, or creation, switch and refresh times. Choose a custom order to drag cards or rows directly, or reorder accounts across pages in the sorting dialog.
+
+### Changed
+
+- On macOS, background polling pauses when the main window is minimized, hidden or sent to the menu bar. Polling resumes on return, and web views are released earlier on quit. [#3944](https://github.com/jlcodes99/cockpit-tools/pull/3944)
+- WorkBuddy now shows when to retry after a temporary configuration fetch failure and distinguishes a missing model from one that failed to activate. [#4005](https://github.com/jlcodes99/cockpit-tools/issues/4005)
+- Local logs redact common credential fields and OAuth callback values. Development diagnostics omit raw sign-in response strings and retain only timing fields from token claims. [#3948](https://github.com/jlcodes99/cockpit-tools/issues/3948)
+- Codex quota trends separate individual history from pool estimates and show how many Codex accounts contribute. Key numbers stand out, and week labels and timestamps follow the app language.
+- On narrow screens, Codex moves secondary account actions into More and keeps instance launch and editing within reach. WorkBuddy aligns card balances and offers details from the list. T3 Code and Orca show short and weekly quotas side by side for each model.
+- Claude sign-in keeps the account name near the sign-in button and groups removal options under the cache summary. MCP and Skills keep both ends of long names visible. Release notes and the TraeWork empty state are easier to read in small windows.
+- Zoom and pan the Codex pool charts to compare 24 hours of quota history with the suggested weekly reserve, upcoming short-window resets and estimated daily capacity over the next 1–8 weeks. The charts give accounts equal weight, exclude paused members and show gaps for missing samples. Individual history remains available while paused. [#3919](https://github.com/jlcodes99/cockpit-tools/issues/3919)
+- Proxy engine logs now show each tunnel’s runtime, stop requests and exit status to help distinguish requested stops from failures such as a busy port or denied access. [#3961](https://github.com/jlcodes99/cockpit-tools/issues/3961)
+- On Windows, if the main window’s renderer exits due to low memory or another failure, the app records diagnostics and attempts to reload the page at most once per minute per window. Page changes now release late event listeners, and batch quota refreshes limit concurrency to reduce memory spikes. [#3977](https://github.com/jlcodes99/cockpit-tools/issues/3977)
+- Switches now look and behave more consistently in Settings, MCP and Skills. [#3942](https://github.com/jlcodes99/cockpit-tools/pull/3942)
+- Token counts for Codex API key accounts and model providers now use units appropriate for the interface language. [#3970](https://github.com/jlcodes99/cockpit-tools/pull/3970)
+- Update history and the dialogs shown before and after an update now render Markdown. Click a PR or issue link to open it in your default browser.
+
+### Fixed
+
+- Codex API pools now show a separate pending count when account or quota data is out of date. In the issue list, Antigravity accounts without a custom name show their email address with the current privacy settings applied. Long addresses no longer push actions off the screen.
+- An unconfigured Responses relay in a mixed Codex pool no longer disables tool search and code mode for official models, avoiding oversized tool lists on the first turn. Editing a key’s tool settings preserves its model list and leaves the other keys’ models and tools unchanged. [#3996](https://github.com/jlcodes99/cockpit-tools/issues/3996)
+- Codex can carry completed MCP calls and their inline results across an account switch without running them again. Pending calls and approvals stay with their original session. [#3973](https://github.com/jlcodes99/cockpit-tools/issues/3973)
+- When restoring a missing Codex session to an instance, Cockpit picks the longer history if it contains the shorter copy in full as a prefix. [#3956](https://github.com/jlcodes99/cockpit-tools/issues/3956)
+- Imported Codex accounts missing a workspace ID can use a matching official usage response to look up Skydive quota. [#3945](https://github.com/jlcodes99/cockpit-tools/issues/3945)
+- An older WorkBuddy desktop login no longer suppresses renewal of a newer, separate sign-in for the same account in Cockpit. [#4001](https://github.com/jlcodes99/cockpit-tools/issues/4001)
+- Fixed missing Antigravity desktop usage on macOS. When Desktop and the IDE run together, Cockpit checks each account binding. Quota calibration and session usage use the same rules and leave unresolved ties unassigned. [#4000](https://github.com/jlcodes99/cockpit-tools/pull/4000)
+- Fixed blank content when switching between Antigravity session usage, quota estimates, and the account overview after scrolling tables were displayed.
+- Antigravity quota estimates now show the selected date range. Refreshing a 7-, 14-, or 30-day view includes the latest activity and keeps custom dates fixed. The app no longer reports a 90% cache hit rate when there are no samples.
+- Antigravity SSH account switching checks the active sign-in store before writing credentials. Leftover markers from an inactive mode no longer interrupt a normal switch. [#4004](https://github.com/jlcodes99/cockpit-tools/pull/4004)
+- Fixed an issue on macOS where two scrollbars could appear side by side on the account page.
+- Fixed Codex losing the account list and current selection when detail files were temporarily unavailable. Profiles no longer move legacy files between directories. Balance refreshes preserve recent name and tag edits.
+- Fixed standalone CLI switches that could select the wrong workspace by email or leave a partially updated login. Desktop settings are preserved. Pelican previews identify and use the selected SSH host.
+- Account exports show successes, exclusions and unreadable accounts. You can keep the successful entries and retry just the failed ones. Batch deletions on multiple platforms recover after interruption, and tag edits preserve refreshed credentials.
+- Fixed WorkBuddy choosing the wrong session owner after sign-out. Failed switches restore the transferred history while preserving subsequent edits. Failed custom sort changes can be retried separately.
+- Fixed WSL API service restoration after the same account refreshes its tokens. Service setup aligns existing login restrictions and recovers from interrupted writes while keeping independent edits.
+- The dashboard distinguishes loading, failed and empty account lists. Slow platforms no longer hold up other platforms’ reads or preference saves. Codex display and search reuse the same nickname data.
+- Fixed used and pending reset credits being counted as available. Pool history loads independently for each window and lets you retry missing accounts.
+- With Hide emails enabled, quick 2FA selectors in account dialogs mask account names and codes. You can reveal the selected entry or copy the current code without showing it.
+- Invalid Antigravity JSON imports report the line and column in the app language.
+- The Codex API service dashboard tile shows its live status and member count, including paused members, without adding them to the account total again. Codex overview groups count visible accounts.
+- Fixed excess space below the Codex API service controls in grid view. The controls now align with those on adjacent account cards. [#3999](https://github.com/jlcodes99/cockpit-tools/issues/3999)
+- Fixed the account list action column covering quota details. The add-account guide now floats above the toolbar when space allows and keeps the list in place.
+- Fixed HTTP 400 errors when Codex multi-agent tool declarations, history and tool choices used different namespaces. Standalone tools with matching names keep their original names. [#3988](https://github.com/jlcodes99/cockpit-tools/issues/3988) [#3993](https://github.com/jlcodes99/cockpit-tools/pull/3993)
+- Fixed stale sync records and late language loads overwriting the selected language on startup. Some Codex account repair and process detection logs now use English event names. [#3964](https://github.com/jlcodes99/cockpit-tools/issues/3964)
+- Fixed missing authorization fields when switching CodeBuddy China accounts. Enterprise account refreshes and account lookups now include the selected tenant. [#3930](https://github.com/jlcodes99/cockpit-tools/issues/3930)
+- Fixed Codex and Antigravity account overviews jumping back to cards after switching to list or compact view. If saving fails, the selected view stays active and you can retry. [#3984](https://github.com/jlcodes99/cockpit-tools/issues/3984)
+- Fixed interruptions during multi-turn tool calls with Chat Completions providers in Codex. An active connection can continue the same account’s conversation when it still has the full history. [#3958](https://github.com/jlcodes99/cockpit-tools/pull/3958) [#3952](https://github.com/jlcodes99/cockpit-tools/issues/3952)
+- Fixed HTTP 400 errors when Codex conversations with cross-thread delegation history use Antigravity Gemini or WorkBuddy models. [#3986](https://github.com/jlcodes99/cockpit-tools/issues/3986)
+- When Cockpit starts Codex on Windows, it reapplies the instance proxy if Computer Use rewrites its configuration during startup. After you change or disable the proxy, the next launch clears previous Cockpit overrides. [#3972](https://github.com/jlcodes99/cockpit-tools/pull/3972) [#3963](https://github.com/jlcodes99/cockpit-tools/issues/3963)
+- With session sharing enabled, WorkBuddy can recover the previous account’s local sessions from the same instance’s sign-in backup when a sign-out leaves the main login file missing. [#3817](https://github.com/jlcodes99/cockpit-tools/pull/3817)
+- Fixed missing proxy settings when launching WorkBuddy AI on macOS. HTTP, HTTPS and other proxy settings retain their separate addresses. [#3975](https://github.com/jlcodes99/cockpit-tools/pull/3975)
+- Switching Codex accounts directly within an instance now restores missing local projects to matching sections while preserving existing placements, order and pins. [#3982](https://github.com/jlcodes99/cockpit-tools/pull/3982)
+- Fixed invalid previous response IDs when returning tool results after a routing hint change reconnects a Codex API WebSocket. [#3983](https://github.com/jlcodes99/cockpit-tools/pull/3983)
+- Fixed missing call ID errors in WorkBuddy for scheduled Codex tasks and manual retries, and added support for the newer automation record format. [#3974](https://github.com/jlcodes99/cockpit-tools/pull/3974) [#3981](https://github.com/jlcodes99/cockpit-tools/pull/3981)
+- Fixed Codex API search compatibility. ChatGPT routes now recognize standalone `web.run` tools. If the upstream explicitly rejects `indexed_web_access`, the gateway retries without that field. [#3959](https://github.com/jlcodes99/cockpit-tools/pull/3959) [#3976](https://github.com/jlcodes99/cockpit-tools/pull/3976)
+- Fixed line endings in Windows builds that could prevent account switching on SSH hosts. [#3965](https://github.com/jlcodes99/cockpit-tools/pull/3965)
+
 ## [1.6.8] - 2026-12-23
 
 ### Fixed
